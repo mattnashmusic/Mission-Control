@@ -104,7 +104,6 @@
       <h2 style="margin-top:24px">Door check-in</h2>
       <div class="card">
         <div class="field"><label for="l-event">Show</label><select id="l-event" class="input"></select></div>
-        <div class="field"><label for="l-device">This phone's name</label><input id="l-device" class="input" placeholder="e.g. Door 1" maxlength="30" autocomplete="off"></div>
         <div class="field"><label for="l-pin">PIN</label><input id="l-pin" class="input" inputmode="numeric" type="password" autocomplete="off" maxlength="12"></div>
         <button id="l-go" class="btn">Start</button>
         <p id="l-err" class="err"></p>
@@ -218,7 +217,7 @@
       sel._events = d.events || [];
     }).catch(function () { $('l-err').textContent = 'Could not load shows. Check the connection.'; });
     var prev = load();
-    if (prev && prev.device) $('l-device').value = prev.device;
+
   }
   $('l-go').addEventListener('click', function () {
     var sel = $('l-event');
@@ -226,7 +225,7 @@
     if (!ev) { $('l-err').textContent = 'Pick a show.'; return; }
     $('l-go').disabled = true; $('l-err').textContent = '';
     state.token = null;
-    api({ action: 'login', pin: $('l-pin').value, device: $('l-device').value.trim() || 'Door' }).then(function (d) {
+    api({ action: 'login', pin: $('l-pin').value, device: 'iPad' }).then(function (d) {
       $('l-go').disabled = false;
       if (d.error) { $('l-err').textContent = d.error === 'wrong_pin' ? 'Wrong PIN.' : d.error; return; }
       state.token = d.token; state.role = d.role; state.device = d.device; state.event = ev;
@@ -243,9 +242,9 @@
     $('login').hidden = true; $('shell').hidden = false;
     var d = new Date(state.event.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
     $('h-ev').textContent = state.event.city + ' · ' + state.event.venue;
-    $('h-sub').textContent = d + ' · ' + state.device + (state.role === 'manager' ? ' · manager' : '');
-    $('guest-form-card').hidden = state.role !== 'manager';
-    $('guest-ro').hidden = state.role === 'manager';
+    $('h-sub').textContent = d;
+    $('guest-form-card').hidden = false;
+    $('guest-ro').hidden = true;
     setTab('scan');
     refreshList();
   }
