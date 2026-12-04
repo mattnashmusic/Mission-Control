@@ -9,6 +9,33 @@ export const CD_ITEM_KEYS: ProductItemKey[] = ["cd1", "cd2", "cd3"];
  */
 export const FUNNEL_V2_START_DATE = "2026-09-27";
 
+/**
+ * Event tickets sold through the store (every ticket variant's SKU starts with
+ * "TIX-"). They are not merch: the FSH and home dashboards leave them out of
+ * revenue, order counts, COGS and shipping.
+ */
+export const TICKET_SKU_PREFIX = "TIX-";
+
+export function isTicketLine(item: { sku?: string | null }) {
+  return (item.sku ?? "").toUpperCase().startsWith(TICKET_SKU_PREFIX);
+}
+
+/**
+ * Removes ticket lines from an order. Returns null when the order held only
+ * tickets; otherwise the remaining lines and the total minus the ticket lines.
+ */
+export function withoutTicketLines<T extends { sku?: string | null; price?: number | null; quantity: number }>(
+  totalPrice: number,
+  lineItems: T[],
+): { totalPrice: number; lineItems: T[] } | null {
+  const tickets = lineItems.filter(isTicketLine);
+  if (tickets.length === 0) return { totalPrice, lineItems };
+  const rest = lineItems.filter((item) => !isTicketLine(item));
+  if (rest.length === 0) return null;
+  const ticketTotal = tickets.reduce((sum, item) => sum + (item.price ?? 0) * item.quantity, 0);
+  return { totalPrice: Math.max(0, totalPrice - ticketTotal), lineItems: rest };
+}
+
 export const PRODUCT_ITEMS: Array<{ itemKey: ProductItemKey; itemName: string }> = [
   { itemKey: "cd1", itemName: "CD1" },
   { itemKey: "cd2", itemName: "CD2" },

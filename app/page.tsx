@@ -5,6 +5,7 @@ import { calculateShippingCost } from "@/utils/shipping";
 import { getProductCost } from "@/utils/cogs";
 import { getShowsTicketSales } from "@/lib/tour-ticket-sales";
 import { getMergedAudience } from "@/lib/email/mergedAudience";
+import { withoutTicketLines } from "@/lib/products";
 
 const TIME_ZONE = "Europe/Amsterdam";
 const PROCESSING_FEE_RATE = 0.029;
@@ -278,17 +279,22 @@ export default async function Home() {
       },
     });
 
-    orders = dbOrders.map((order) => ({
-      id: order.id,
-      createdAt: order.createdAt.toISOString(),
-      country: order.customerCountryCode || order.customerCountry || "NL",
-      revenueAmount: order.totalPrice,
-      products: order.lineItems
-        .flatMap((item) =>
-          Array.from({ length: Math.max(1, item.quantity) }, () => item.title)
-        )
-        .join(", "),
-    }));
+    // Ticket lines are not merch: drop ticket-only orders, strip tickets from mixed ones
+    orders = dbOrders.flatMap((order) => {
+      const merch = withoutTicketLines(order.totalPrice, order.lineItems);
+      if (!merch) return [];
+      return [{
+        id: order.id,
+        createdAt: order.createdAt.toISOString(),
+        country: order.customerCountryCode || order.customerCountry || "NL",
+        revenueAmount: merch.totalPrice,
+        products: merch.lineItems
+          .flatMap((item) =>
+            Array.from({ length: Math.max(1, item.quantity) }, () => item.title)
+          )
+          .join(", "),
+      }];
+    });
   } catch {
     orders = [];
   }

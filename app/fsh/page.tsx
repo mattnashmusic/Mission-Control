@@ -14,6 +14,7 @@ import {
   FUNNEL_V2_START_DATE,
   getProductItemKey,
   normalizeText,
+  withoutTicketLines,
 } from "@/lib/products";
 import SyncButton from "@/components/SyncButton";
 import MetaBackfillButton from "@/components/MetaBackfillButton";
@@ -520,8 +521,12 @@ function mapDbOrder(order: {
   customerCountryCode: string | null;
   customerCountry: string | null;
   totalPrice: number;
-  lineItems: Array<{ title: string; quantity: number }>;
-}): DashboardOrder {
+  lineItems: Array<{ title: string; quantity: number; sku: string | null; price: number }>;
+}): DashboardOrder | null {
+  // Ticket lines are not merch: drop ticket-only orders, strip tickets from mixed ones
+  const merch = withoutTicketLines(order.totalPrice, order.lineItems);
+  if (!merch) return null;
+  order = { ...order, totalPrice: merch.totalPrice, lineItems: merch.lineItems };
   return {
     id: order.id,
     name: order.name || `#${order.orderNumber || order.id}`,
@@ -818,6 +823,8 @@ export default async function Home() {
           select: {
             title: true,
             quantity: true,
+            sku: true,
+            price: true,
           },
         },
       },
@@ -876,6 +883,7 @@ export default async function Home() {
   if (dbOrdersResult.status === "fulfilled") {
     historicalOrders = dbOrdersResult.value
       .map(mapDbOrder)
+      .filter((order): order is DashboardOrder => order !== null)
       .filter((order) => getDateKey(order.createdAt) !== todayKey);
   } else {
     shopifyError =

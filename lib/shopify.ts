@@ -1,3 +1,4 @@
+import { withoutTicketLines } from "@/lib/products";
 type ShopifyMoney = {
   amount: string;
   currencyCode: string;
@@ -21,6 +22,8 @@ type ShopifyOrderNode = {
       node: {
         title: string;
         quantity: number;
+        sku: string | null;
+        originalUnitPriceSet: { shopMoney: ShopifyMoney };
       };
     }>;
   };
@@ -570,6 +573,8 @@ export async function getTodayShopifyOrders(): Promise<DashboardOrder[]> {
                 node {
                   title
                   quantity
+                  sku
+                  originalUnitPriceSet { shopMoney { amount currencyCode } }
                 }
               }
             }
@@ -606,8 +611,20 @@ export async function getTodayShopifyOrders(): Promise<DashboardOrder[]> {
     for (const edge of connection.edges) {
       const node = edge.node;
 
-      const products = node.lineItems.edges
-        .map((itemEdge) => `${itemEdge.node.title} x${itemEdge.node.quantity}`)
+      // Ticket lines are not merch: drop ticket-only orders, strip tickets from mixed ones
+      const merch = withoutTicketLines(
+        Number(node.totalPriceSet.shopMoney.amount),
+        node.lineItems.edges.map((itemEdge) => ({
+          title: itemEdge.node.title,
+          quantity: itemEdge.node.quantity,
+          sku: itemEdge.node.sku,
+          price: Number(itemEdge.node.originalUnitPriceSet?.shopMoney.amount ?? 0),
+        })),
+      );
+      if (!merch) continue;
+
+      const products = merch.lineItems
+        .map((item) => `${item.title} x${item.quantity}`)
         .join(", ");
 
      todayOrders.push({
@@ -620,7 +637,7 @@ export async function getTodayShopifyOrders(): Promise<DashboardOrder[]> {
     node.shippingAddress?.country ||
     "—",
   products: products || "—",
-  revenueAmount: Number(node.totalPriceSet.shopMoney.amount),
+  revenueAmount: merch.totalPrice,
   currencyCode: node.totalPriceSet.shopMoney.currencyCode,
 });
     }
