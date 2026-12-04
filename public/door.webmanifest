@@ -1,0 +1,13 @@
+{
+  "name": "Door · Matt Nash",
+  "short_name": "Door",
+  "start_url": "/door.html",
+  "scope": "/door.html",
+  "display": "standalone",
+  "background_color": "#120704",
+  "theme_color": "#120704",
+  "icons": [
+    { "src": "/door-icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/door-icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
