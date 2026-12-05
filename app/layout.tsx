@@ -32,6 +32,12 @@ export default function RootLayout({
                 Funnels
               </Link>
               <Link href="/tour-vote">Tour Vote</Link>
+              <Link
+                href="/rebirth-part-2-registrations"
+                className="hover:text-gray-300"
+              >
+                Rebirth Part 2 Registrations
+              </Link>
             </nav>
           </aside>
 

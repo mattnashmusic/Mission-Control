@@ -22,7 +22,6 @@ export const REBIRTH_PART_2_CAMPAIGNS: RegistrationCampaignConfig[] = [
   { city: "Prague", country: "Czechia", countryCode: "CZ", venue: "Cafe Vlese", showDate: "2027-05-13", source: "prague_lp", metaCampaignId: "120250415924680724" },
   { city: "Leipzig", country: "Germany", countryCode: "DE", venue: "Naumanns Tanzlokal", showDate: "2027-05-15", source: "leipzig_lp", metaCampaignId: "120250415924560724" },
   { city: "Utrecht", country: "Netherlands", countryCode: "NL", venue: "Dbs", showDate: "2027-05-19", source: "utrecht_lp", metaCampaignId: "120250415924550724" },
-  { city: "Den Haag", country: "Netherlands", countryCode: "NL", venue: "Pip", showDate: "2027-05-22", source: "denhaag_lp", metaCampaignId: "" },
   { city: "Dortmund", country: "Germany", countryCode: "DE", venue: "FZW", showDate: "2027-05-25", source: "dortmund_lp", metaCampaignId: "120250415924670724" },
   { city: "Arnhem", country: "Netherlands", countryCode: "NL", venue: "Luxor", showDate: "2027-05-26", source: "arnhem_lp", metaCampaignId: "120250415924630724" },
   { city: "Eindhoven", country: "Netherlands", countryCode: "NL", venue: "Effenaar", showDate: "2027-05-28", source: "eindhoven_lp", metaCampaignId: "120250415924530724" },
