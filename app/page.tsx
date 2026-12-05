@@ -4,8 +4,12 @@ import { getMetaSnapshot } from "@/lib/meta";
 import { calculateShippingCost } from "@/utils/shipping";
 import { getProductCost } from "@/utils/cogs";
 import { getShowsTicketSales } from "@/lib/tour-ticket-sales";
-import { getMergedAudience } from "@/lib/email/mergedAudience";
+import { getTotalContacts } from "@/lib/email/contactCount";
 import { withoutTicketLines } from "@/lib/products";
+
+// Gives the hourly background refresh of Total Contacts (paced MailerLite
+// paging, see lib/email/contactCount.ts) time to finish after the page is sent.
+export const maxDuration = 300;
 
 const TIME_ZONE = "Europe/Amsterdam";
 const PROCESSING_FEE_RATE = 0.029;
@@ -367,12 +371,13 @@ export default async function Home() {
     showTicketSummaries = [];
   }
 
-  let totalContacts = 0;
+  // Stored in AppSetting and refreshed in the background at most hourly, so
+  // loading this page no longer pages through the whole MailerLite list.
+  let totalContacts: number | null = null;
   try {
-    const merged = await getMergedAudience();
-    totalContacts = merged.allRows.length;
+    totalContacts = (await getTotalContacts()).count;
   } catch {
-    totalContacts = 0;
+    totalContacts = null;
   }
 
   const todayOrders = filterOrdersByDateKeys(orders, buildRecentDateKeySet(1));
@@ -494,7 +499,7 @@ export default async function Home() {
             stats={[
               {
                 label: "Total Contacts",
-                value: String(totalContacts),
+                value: totalContacts === null ? "—" : totalContacts.toLocaleString("en-GB"),
               },
               {
                 label: "Collected Today",

@@ -38,20 +38,27 @@ type ShopifyCustomerRow = {
   rawJson: unknown;
 };
 
-export async function getMergedAudience(): Promise<{
+export async function getMergedAudience(
+  options: { mailerLitePageDelayMs?: number } = {}
+): Promise<{
   totalSourceRows: number;
   allRows: AudienceRow[];
   usableRows: AudienceRow[];
 }> {
   const [mailerLiteRows, shopifyRows] = await Promise.all([
-    fetchMailerLiteActiveSubscribers(),
+    fetchMailerLiteActiveSubscribers(options.mailerLitePageDelayMs),
     fetchShopifyAudienceRows(),
   ]);
 
   return mergeAudienceRows(mailerLiteRows, shopifyRows);
 }
 
-export async function fetchMailerLiteActiveSubscribers(): Promise<AudienceRow[]> {
+// pageDelayMs spaces out the paged requests so a background refresh stays
+// well under MailerLite's 120 requests/min account limit, leaving room for
+// live registration signups.
+export async function fetchMailerLiteActiveSubscribers(
+  pageDelayMs = 0
+): Promise<AudienceRow[]> {
   const token =
     process.env.MAILERLITE_API_TOKEN ||
     process.env.MAILERLITE_TOKEN ||
@@ -163,6 +170,9 @@ export async function fetchMailerLiteActiveSubscribers(): Promise<AudienceRow[]>
 
     cursor = json.meta?.next_cursor ?? null;
     if (!cursor) break;
+    if (pageDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pageDelayMs));
+    }
   }
 
   return rows;
