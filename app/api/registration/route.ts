@@ -1,7 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
+// Leaves room for MailerLite rate-limit retries, which run after the response.
+export const maxDuration = 60;
 
 // Rebirth Tour Part 2 city registration pages post here.
 // Kept fully separate from /api/tourvote: own table (TourRegistration)
@@ -66,35 +68,63 @@ async function pushToMailerLite(data: {
     };
   }
 
-  const response = await fetch(
-    "https://connect.mailerlite.com/api/subscribers",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        email: data.email,
-        fields: {
-          name: data.name,
-          registration_city: data.city,
-          registration_country: data.country,
-          registration_source: data.source,
-          registration_inferred_city: data.inferredCity,
-          registration_inferred_country: data.inferredCountry,
+  const payload = JSON.stringify({
+    email: data.email,
+    fields: {
+      name: data.name,
+      registration_city: data.city,
+      registration_country: data.country,
+      registration_source: data.source,
+      registration_inferred_city: data.inferredCity,
+      registration_inferred_country: data.inferredCountry,
+    },
+    groups: [groupId],
+    status: "active",
+  });
+
+  // MailerLite allows 120 requests/min per account, and other Mission Control
+  // pages (e.g. the home dashboard's audience count) can use that up. On a 429,
+  // wait for the Retry-After window and try again so the signup still lands.
+  const MAX_ATTEMPTS = 4;
+  const MAX_TOTAL_WAIT_MS = 45_000;
+  let waitedMs = 0;
+  let lastError = "";
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const response = await fetch(
+      "https://connect.mailerlite.com/api/subscribers",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
         },
-        groups: [groupId],
-        status: "active",
-      }),
-    }
-  );
+        body: payload,
+      }
+    );
 
-  if (response.ok) return { status: "ok", error: null };
+    if (response.ok) return { status: "ok", error: null };
 
-  const text = await response.text();
-  return { status: "error", error: `${response.status}: ${text.slice(0, 500)}` };
+    const text = await response.text();
+    lastError = `${response.status}: ${text.slice(0, 500)}`;
+
+    if (response.status !== 429 || attempt === MAX_ATTEMPTS) break;
+
+    const retryAfterSeconds = Number(response.headers.get("retry-after"));
+    const waitMs = Math.min(
+      Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+        ? retryAfterSeconds * 1000
+        : 5_000 * attempt,
+      MAX_TOTAL_WAIT_MS - waitedMs
+    );
+    if (waitMs <= 0) break;
+
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    waitedMs += waitMs;
+  }
+
+  return { status: "error", error: lastError };
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -152,36 +182,39 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    let mailerlite: { status: string; error: string | null };
+    // Reply to the page straight away; MailerLite (with retries) runs after.
+    after(async () => {
+      let mailerlite: { status: string; error: string | null };
 
-    try {
-      mailerlite = await pushToMailerLite({
-        name,
-        email,
-        city,
-        country,
-        source,
-        inferredCity,
-        inferredCountry,
-      });
-    } catch (error) {
-      mailerlite = {
-        status: "error",
-        error: error instanceof Error ? error.message : "Unknown MailerLite error",
-      };
-    }
+      try {
+        mailerlite = await pushToMailerLite({
+          name,
+          email,
+          city,
+          country,
+          source,
+          inferredCity,
+          inferredCountry,
+        });
+      } catch (error) {
+        mailerlite = {
+          status: "error",
+          error: error instanceof Error ? error.message : "Unknown MailerLite error",
+        };
+      }
 
-    try {
-      await prisma.tourRegistration.update({
-        where: { id: saved.id },
-        data: {
-          mailerliteStatus: mailerlite.status,
-          mailerliteError: mailerlite.error,
-        },
-      });
-    } catch (error) {
-      console.error("Registration MailerLite status update failed:", error);
-    }
+      try {
+        await prisma.tourRegistration.update({
+          where: { id: saved.id },
+          data: {
+            mailerliteStatus: mailerlite.status,
+            mailerliteError: mailerlite.error,
+          },
+        });
+      } catch (error) {
+        console.error("Registration MailerLite status update failed:", error);
+      }
+    });
 
     return NextResponse.json({ ok: true, id: saved.id }, { status: 200, headers });
   } catch (error) {
