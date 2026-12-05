@@ -28,6 +28,9 @@ export default function RootLayout({
               <Link href="/tour" className="hover:text-gray-300">
                 Tour
               </Link>
+              <Link href="/tickets" className="hover:text-gray-300">
+                Tickets
+              </Link>
               <Link href="/funnels" className="hover:text-gray-300">
                 Funnels
               </Link>
