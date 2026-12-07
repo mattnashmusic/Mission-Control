@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Section, Table } from "@/components/mc/ui";
 import { dateTime, eur2, n } from "@/lib/format";
-import { getTour, getTourOrders } from "@/lib/tours";
+import { getTicketAttention, getTour, getTourOrders } from "@/lib/tours";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,8 @@ export default async function TourTickets({
     );
   }
 
-  const orders = await getTourOrders(tour, q);
+  const [orders, attention] = await Promise.all([getTourOrders(tour, q), getTicketAttention()]);
+  const base = `/tours/${tour.slug}/tickets`;
 
   return (
     <div className="space-y-6">
@@ -41,6 +42,27 @@ export default async function TourTickets({
         <button className="rounded-lg border border-[#333] px-3 py-2 text-sm text-zinc-300 hover:text-white">Search</button>
       </form>
 
+      {(attention.unsent.length > 0 || attention.errors.length > 0) && (
+        <Section title="Needs attention">
+          <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+            {attention.unsent.map((o) => (
+              <div key={o.orderId}>
+                <Link href={`${base}/${o.orderId}`} className="underline">{o.ref}</Link> · {o.email} · paid {dateTime(o.at)} but tickets not emailed — open it and press Resend.
+              </div>
+            ))}
+            {attention.errors.map((e, i) => (
+              <div key={i} className="text-xs">
+                {dateTime(e.at)} · {e.topic} failed
+                {e.orderId && (
+                  <> for order <Link href={`${base}/${e.orderId}`} className="underline">{e.orderId}</Link></>
+                )}
+                {e.error ? ` · ${e.error}` : ""}
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
       <Section title={`Orders on mattnash.com · ${n(orders.length)}${orders.length === 200 ? "+" : ""}`}>
         <Table
           head={["Customer", "Order", "Show", "Tickets", "Paid", "Bought", "Tickets emailed", "Checked in"]}
@@ -49,7 +71,7 @@ export default async function TourTickets({
           {orders.map((o) => (
             <tr key={o.orderId}>
               <td>
-                <div>{o.name ?? "—"}</div>
+                <Link href={`${base}/${o.orderId}`} className="hover:underline">{o.name ?? "—"}</Link>
                 <div className="text-xs text-zinc-500">{o.email}</div>
               </td>
               <td className="text-zinc-400">{o.ref}</td>
@@ -66,7 +88,7 @@ export default async function TourTickets({
           ))}
         </Table>
       </Section>
-      <p className="text-xs text-zinc-500">Resending tickets, fixing an email address and voiding tickets come next on this page.</p>
+      <p className="text-xs text-zinc-500">Click a customer to resend tickets, change the email or name, void or restore tickets, and see the full log.</p>
     </div>
   );
 }

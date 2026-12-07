@@ -347,3 +347,45 @@ export async function getTourOrders(tour: TourSummary, query: string) {
     where ${query.trim() === "" ? Prisma.sql`true` : Prisma.sql`(lower(o.email) like ${like} or lower(o.customer_name) like ${like} or lower(o.order_name) like ${like} or lower(t.code) like ${like} or lower(coalesce(t.holder_name, '')) like ${like})`}
     group by o.shopify_order_id order by o.created_at desc limit 200`;
 }
+
+// ─── One ticket order (own ticketing) ───
+
+export async function getTicketOrder(orderId: string) {
+  if (!/^\d+$/.test(orderId)) return null;
+  const [order] = await prisma.$queryRaw<
+    Array<{ orderId: string; ref: string; email: string; name: string | null; total: number; at: Date; emailedAt: Date | null; fulfilledAt: Date | null }>
+  >`
+    select shopify_order_id::text as "orderId", order_name as ref, email, customer_name as name, total::float as total,
+           created_at as at, ticket_email_sent_at as "emailedAt", fulfilled_at as "fulfilledAt"
+    from ticketing.orders where shopify_order_id = ${orderId}::bigint`;
+  if (!order) return null;
+  const tickets = await prisma.$queryRaw<
+    Array<{ id: string; code: string; tier: string | null; price: number; holderName: string | null; holderEmail: string | null; status: string; usedAt: Date | null; voidedAt: Date | null; voidReason: string | null; city: string; date: string }>
+  >`
+    select t.id::text, t.code, t.tier, t.price::float as price, t.holder_name as "holderName", t.holder_email as "holderEmail",
+           t.status::text as status, t.used_at as "usedAt", t.voided_at as "voidedAt", t.void_reason as "voidReason",
+           e.city, to_char(e.event_date, 'YYYY-MM-DD') as date
+    from ticketing.tickets t join ticketing.events e on e.id = t.event_id
+    where t.shopify_order_id = ${orderId}::bigint order by e.event_date, t.shopify_line_item_id, t.unit_index`;
+  const log = await prisma.$queryRaw<Array<{ at: Date; what: string; detail: string | null }>>`
+    select at, what, detail from (
+      select received_at as at, topic as what, coalesce(status, '') || coalesce(' · ' || left(error, 200), '') as detail
+      from ticketing.webhook_log where shopify_order_id = ${orderId}::bigint
+      union all
+      select l.scanned_at, 'door scan', l.result::text || ' · ' || l.code
+      from ticketing.scan_log l join ticketing.tickets t on t.id = l.ticket_id where t.shopify_order_id = ${orderId}::bigint
+    ) x order by at desc limit 60`;
+  return { order, tickets, log };
+}
+
+export async function getTicketAttention() {
+  const unsent = await prisma.$queryRaw<Array<{ orderId: string; ref: string; email: string; at: Date }>>`
+    select shopify_order_id::text as "orderId", order_name as ref, email, created_at as at
+    from ticketing.orders where ticket_email_sent_at is null and created_at < now() - interval '2 minutes'
+    order by created_at desc limit 50`;
+  const errors = await prisma.$queryRaw<Array<{ orderId: string | null; topic: string; at: Date; error: string | null }>>`
+    select shopify_order_id::text as "orderId", topic, received_at as at, left(error, 200) as error
+    from ticketing.webhook_log where status = 'error' and received_at > now() - interval '14 days'
+    order by received_at desc limit 20`;
+  return { unsent, errors };
+}
