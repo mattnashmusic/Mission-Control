@@ -2,7 +2,7 @@ type EventbriteMoney = {
   major_value?: string;
 };
 
-type EventbriteAttendee = {
+export type EventbriteAttendee = {
   id?: string;
   status?: string;
   cancelled?: boolean;
@@ -62,7 +62,7 @@ function formatDailySalesLabel(dateString: string) {
   }).format(getDateFromDateKey(dateString));
 }
 
-function getDashboardDateKey(dateTimeString: string) {
+export function getDashboardDateKey(dateTimeString: string) {
   const date = new Date(dateTimeString);
 
   if (Number.isNaN(date.getTime())) {
@@ -92,7 +92,7 @@ function getDashboardDateKey(dateTimeString: string) {
 // made a show's sales and daily history vanish once the show had happened.
 const SOLD_ATTENDEE_STATUSES = new Set(["attending", "checked in"]);
 
-function isValidAttendee(attendee: EventbriteAttendee) {
+export function isValidAttendee(attendee: EventbriteAttendee) {
   if (attendee.cancelled) return false;
   if (attendee.refunded) return false;
   if (attendee.checked_in) return true;
@@ -105,7 +105,7 @@ function isValidAttendee(attendee: EventbriteAttendee) {
   return true;
 }
 
-function getAttendeeBasePrice(attendee: EventbriteAttendee) {
+export function getAttendeeBasePrice(attendee: EventbriteAttendee) {
   return Number(attendee.costs?.base_price?.major_value ?? 0);
 }
 

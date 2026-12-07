@@ -297,3 +297,180 @@ model ReorderSetting {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 }
+
+// ─── Phase 2: data foundation (tables created by migration 20261207230000) ───
+
+model Tour {
+  id               String     @id
+  slug             String     @unique
+  name             String
+  status           String     @default("upcoming")
+  startDate        DateTime   @db.Date
+  endDate          DateTime   @db.Date
+  plannedAdBudget  Float?
+  blendedCptTarget Float?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @default(now()) @updatedAt
+  shows            TourShow[]
+  campaigns        Campaign[]
+}
+
+model TourShow {
+  id                String           @id
+  tourId            String
+  slug              String           @unique
+  date              DateTime         @db.Date
+  city              String
+  country           String
+  venue             String
+  capacity          Int?
+  ticketPrice       Float?
+  ticketing         String
+  legacyShowId      String?          @unique
+  ticketingEventId  String?          @unique
+  eventbriteEventId String?
+  bridgePageSlug    String?
+  venueHire         Float            @default(0)
+  production        Float            @default(0)
+  travel            Float            @default(0)
+  notes             String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @default(now()) @updatedAt
+  tour              Tour             @relation(fields: [tourId], references: [id], onDelete: Cascade)
+  dailySales        ShowDailySales[]
+  adSets            CampaignAdSet[]
+  pages             CampaignPage[]
+
+  @@index([tourId, date])
+}
+
+model ShowDailySales {
+  id       String   @id
+  showId   String
+  date     DateTime @db.Date
+  source   String
+  tickets  Int
+  revenue  Float    @default(0)
+  syncedAt DateTime @default(now())
+  show     TourShow @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@unique([showId, date, source])
+}
+
+model Campaign {
+  id         String          @id
+  slug       String          @unique
+  name       String
+  type       String
+  area       String
+  tourId     String?
+  status     String          @default("live")
+  startDate  DateTime?       @db.Date
+  endDate    DateTime?       @db.Date
+  resultRule Json?
+  notes      String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @default(now()) @updatedAt
+  tour       Tour?           @relation(fields: [tourId], references: [id])
+  adSets     CampaignAdSet[]
+  pages      CampaignPage[]
+
+  @@index([tourId])
+}
+
+model CampaignAdSet {
+  id         String    @id
+  campaignId String
+  adSetId    String
+  label      String?
+  showId     String?
+  createdAt  DateTime  @default(now())
+  campaign   Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  show       TourShow? @relation(fields: [showId], references: [id])
+
+  @@unique([campaignId, adSetId])
+  @@index([adSetId])
+}
+
+model CampaignPage {
+  id         String    @id
+  campaignId String
+  kind       String
+  section    String?
+  pageSlug   String
+  source     String?
+  showId     String?
+  createdAt  DateTime  @default(now())
+  campaign   Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  show       TourShow? @relation(fields: [showId], references: [id])
+
+  @@unique([campaignId, pageSlug])
+}
+
+model MetaAdSetDaily {
+  adSetId     String
+  date        DateTime @db.Date
+  campaignId  String?
+  adSetName   String?
+  spend       Float    @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  linkClicks  Int      @default(0)
+  dailyBudget Float?
+  syncedAt    DateTime @default(now())
+
+  @@id([adSetId, date])
+  @@index([date])
+}
+
+model Fan {
+  id          String        @id
+  email       String        @unique
+  name        String?
+  phone       String?
+  city        String?
+  country     String?
+  firstSeenAt DateTime
+  lastSeenAt  DateTime
+  score       Float         @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @default(now()) @updatedAt
+  activities  FanActivity[]
+}
+
+model FanActivity {
+  id         String   @id
+  fanId      String
+  type       String
+  occurredAt DateTime
+  source     String
+  sourceId   String
+  campaignId String?
+  showId     String?
+  value      Float?
+  meta       Json?
+  createdAt  DateTime @default(now())
+  fan        Fan      @relation(fields: [fanId], references: [id], onDelete: Cascade)
+
+  @@unique([source, sourceId, type])
+  @@index([fanId, occurredAt])
+  @@index([type, occurredAt])
+}
+
+model RawRecord {
+  id         String   @id
+  source     String
+  externalId String
+  payload    Json
+  fetchedAt  DateTime @default(now())
+
+  @@unique([source, externalId])
+}
+
+model SyncState {
+  key           String    @id
+  lastRunAt     DateTime?
+  lastSuccessAt DateTime?
+  status        String?
+  message       String?
+}

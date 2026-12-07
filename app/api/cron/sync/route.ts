@@ -7,6 +7,7 @@ import { syncMetaDailyToDb } from "@/lib/meta-sync";
 import { backfillMetaDailyToDb } from "@/lib/meta-backfill";
 import { getSelfHealingDaysBack, isAuthorizedCron } from "@/lib/sync-window";
 import { prisma } from "@/lib/prisma";
+import { refreshAll } from "@/lib/data-sync";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -52,7 +53,13 @@ export async function GET(request: Request) {
       })(),
     ]);
 
-    const result = { daysBack, shopifyOrders, shopifyCustomers, meta };
+    // New Mission Control tables (fans, daily sales, ad set spend). Kept separate
+    // so a problem here never fails the Classic nightly sync above.
+    const missionControl = await refreshAll({ force: true }).catch((error) => ({
+      error: error instanceof Error ? error.message : String(error),
+    }));
+
+    const result = { daysBack, shopifyOrders, shopifyCustomers, meta, missionControl };
 
     await prisma.syncLog.create({
       data: {

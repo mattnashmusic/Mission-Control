@@ -3,7 +3,9 @@
 // working at their existing addresses until their new versions replace them.
 export type NavItem = { href: string; label: string; icon: string };
 
-export const NAV_AREAS: NavItem[] = [];
+export const NAV_AREAS: NavItem[] = [
+  { href: "/settings", label: "Settings", icon: "⚙️" },
+];
 
 export const CLASSIC_PAGES: NavItem[] = [
   { href: "/", label: "Home", icon: "🏠" },
