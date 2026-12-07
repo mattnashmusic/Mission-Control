@@ -137,7 +137,7 @@ async function refreshMetaAdSets(): Promise<SyncResult> {
   // One entry per ad set. A finished campaign's ad sets are pulled once, then frozen.
   const adSets = new Map<string, { campaignId: string; finished: boolean }>();
   for (const link of links) {
-    const finished = link.campaign.status === "finished";
+    const finished = link.campaign.status === "ended" || link.campaign.status === "finished";
     const existing = adSets.get(link.adSetId);
     if (!existing || (existing.finished && !finished)) {
       adSets.set(link.adSetId, { campaignId: link.campaignId, finished });
