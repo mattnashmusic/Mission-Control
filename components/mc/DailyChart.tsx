@@ -2,7 +2,15 @@ import { eur, n, showDate } from "@/lib/format";
 import type { DailyPoint } from "@/lib/tours";
 
 // Tickets per day as bars, ad spend per day as a line (own scale). Server-rendered SVG.
-export default function DailyChart({ points, height = 180 }: { points: DailyPoint[]; height?: number }) {
+export default function DailyChart({
+  points,
+  height = 180,
+  barLabel = "Tickets",
+}: {
+  points: DailyPoint[];
+  height?: number;
+  barLabel?: string;
+}) {
   if (points.length === 0) {
     return <div className="rounded-xl border border-[#222] bg-[#111] px-4 py-10 text-center text-sm text-zinc-500">No sales or ad spend yet.</div>;
   }
@@ -25,7 +33,7 @@ export default function DailyChart({ points, height = 180 }: { points: DailyPoin
   return (
     <div className="rounded-xl border border-[#222] bg-[#111] p-4">
       <div className="mb-2 flex flex-wrap gap-4 text-xs text-zinc-400">
-        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-white/80" /> Tickets per day · {n(totalTickets)}</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-white/80" /> {barLabel} per day · {n(totalTickets)}</span>
         <span className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-3 bg-sky-400" /> Ad spend per day · {eur(totalSpend)}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Tickets and ad spend per day">
@@ -34,7 +42,7 @@ export default function DailyChart({ points, height = 180 }: { points: DailyPoin
           return (
             <g key={p.date}>
               <rect x={x(i) - barW / 2} y={pad.top + innerH - h} width={barW} height={Math.max(0, h)} rx={1} className="fill-white/80">
-                <title>{`${showDate(p.date)}: ${p.tickets} tickets, ${eur(p.spend)} ad spend`}</title>
+                <title>{`${showDate(p.date)}: ${p.tickets} ${barLabel.toLowerCase()}, ${eur(p.spend)} ad spend`}</title>
               </rect>
               {i % labelEvery === 0 && (
                 <text x={x(i)} y={H - 6} textAnchor="middle" className="fill-zinc-500" fontSize={11}>

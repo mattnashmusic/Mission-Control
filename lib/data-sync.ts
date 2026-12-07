@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { syncShopifyOrdersToDb } from "@/lib/shopify-sync";
 import {
   getAttendeeBasePrice,
   getDashboardDateKey,
@@ -70,8 +71,71 @@ async function runSync(
 // ─── Fans, fan activity, own-ticketing daily sales (Postgres function) ───
 
 async function refreshCore(): Promise<SyncResult> {
+  const eventbriteFans = await refreshEventbriteFans();
   const rows = await prisma.$queryRaw<Array<{ result: SyncResult }>>`select public.mc_refresh_core() as result`;
-  return rows[0]?.result ?? {};
+  // Sources mix "Germany" and "DE": store every fan's country as a 2-letter code.
+  const countriesFixed = await prisma.$executeRaw`
+    update "Fan" f set country = m.code
+    from (values ('Germany','DE'),('Netherlands','NL'),('Belgium','BE'),('Switzerland','CH'),('France','FR'),
+                 ('Austria','AT'),('Czechia','CZ'),('Czech Republic','CZ'),('United Kingdom','GB'),('United States','US'),
+                 ('Canada','CA'),('Spain','ES'),('Slovakia','SK'),('Denmark','DK'),('Italy','IT'),('Poland','PL'),
+                 ('Luxembourg','LU'),('Sweden','SE'),('Norway','NO'),('Ireland','IE'),('Portugal','PT'),('DEFAULT', null)) m(name, code)
+    where f.country = m.name`;
+  return { ...(rows[0]?.result ?? {}), eventbriteFans, countriesFixed };
+}
+
+// Part 1 Eventbrite buyers (from the kept copy) become fans: one "ticket_order"
+// per order and one "check_in" per scanned ticket. The scoring in
+// mc_refresh_core() then counts them like own-ticketing buyers.
+async function refreshEventbriteFans(): Promise<SyncResult> {
+  const [, , activities] = await prisma.$transaction([
+    prisma.$executeRaw`
+      create temp table _eb on commit drop as
+      select lower(trim(r.payload->'profile'->>'email')) as email,
+             nullif(trim(r.payload->'profile'->>'name'), '') as name,
+             ts.id as show_id, ts.city, ts.country,
+             r."externalId" as attendee_id, r.payload->>'order_id' as order_id,
+             (r.payload->>'created')::timestamptz as created,
+             coalesce((r.payload->>'checked_in')::boolean, false) as checked_in,
+             coalesce((r.payload->'barcodes'->0->>'changed')::timestamptz, ts.date::timestamptz + interval '20 hours') as checked_in_at,
+             coalesce((r.payload->'costs'->'base_price'->>'major_value')::numeric, 0) as price,
+             (select c.id from "Campaign" c where c.slug = 'rebirth-part-1-on-sale') as campaign_id
+      from "RawRecord" r join "TourShow" ts on ts.id = r.payload->>'showId'
+      where r.source = 'eventbrite-attendee'
+        and not coalesce((r.payload->>'cancelled')::boolean, false)
+        and not coalesce((r.payload->>'refunded')::boolean, false)
+        and r.payload->'profile'->>'email' like '%_@_%._%'`,
+    prisma.$executeRaw`
+      insert into "Fan" (id, email, name, city, country, "firstSeenAt", "lastSeenAt", "updatedAt")
+      select gen_random_uuid()::text, email,
+             (array_agg(name order by created desc) filter (where name is not null))[1],
+             (array_agg(city order by created desc))[1], (array_agg(country order by created desc))[1],
+             min(created), max(greatest(created, case when checked_in then checked_in_at end)), now()
+      from _eb group by email
+      on conflict (email) do update set
+        name = coalesce("Fan".name, excluded.name),
+        city = coalesce("Fan".city, excluded.city),
+        country = coalesce("Fan".country, excluded.country),
+        "firstSeenAt" = least("Fan"."firstSeenAt", excluded."firstSeenAt"),
+        "lastSeenAt" = greatest("Fan"."lastSeenAt", excluded."lastSeenAt"),
+        "updatedAt" = now()`,
+    prisma.$executeRaw`
+      insert into "FanActivity" (id, "fanId", type, "occurredAt", source, "sourceId", "campaignId", "showId", value, meta)
+      select gen_random_uuid()::text, f.id, x.type, x.at, 'eventbrite', x.source_id, x.campaign_id, x.show_id, x.value, x.meta
+      from (
+        select email, 'ticket_order' as type, min(created) as at, order_id as source_id, max(campaign_id) as campaign_id,
+               max(show_id) as show_id, sum(price)::float as value,
+               jsonb_build_object('order', order_id, 'tickets', count(*), 'city', max(city)) as meta
+        from _eb group by email, order_id
+        union all
+        select email, 'check_in', checked_in_at, attendee_id, null, show_id, null, jsonb_build_object('city', city)
+        from _eb where checked_in
+      ) x join "Fan" f on f.email = x.email
+      on conflict (source, "sourceId", type) do update set
+        "fanId" = excluded."fanId", "occurredAt" = excluded."occurredAt", "showId" = excluded."showId",
+        value = excluded.value, meta = excluded.meta`,
+  ]);
+  return { activities };
 }
 
 // ─── Venue-ticketed shows: daily sales from the manual cumulative snapshots ───
@@ -307,6 +371,11 @@ async function freezeEventbrite(): Promise<SyncResult> {
 // ─── Entry points ───
 
 export async function refreshAll({ force = false }: { force?: boolean } = {}) {
+  // Recent Shopify orders first (same sync the Classic button runs), so merch
+  // numbers and the fan list include today's orders.
+  const shopify = await runSync("shopify-orders", STALE_AFTER_MS, force, async () => ({
+    result: await syncShopifyOrdersToDb(2),
+  }));
   const outcomes = await Promise.all([
     runSync("core-refresh", STALE_AFTER_MS, force, refreshCore),
     runSync("manual-sales", STALE_AFTER_MS, force, refreshManualSales),
@@ -314,12 +383,12 @@ export async function refreshAll({ force = false }: { force?: boolean } = {}) {
     // Part 1 is over: pull Eventbrite once and never again (unless forced from the nightly job).
     runSync("eventbrite-freeze", Number.POSITIVE_INFINITY, false, freezeEventbrite),
   ]);
-  return outcomes;
+  return [shopify, ...outcomes];
 }
 
 export async function getLastUpdated(): Promise<Date | null> {
   const states = await prisma.syncState.findMany({
-    where: { key: { in: ["core-refresh", "meta-adsets", "manual-sales"] } },
+    where: { key: { in: ["core-refresh", "meta-adsets", "manual-sales", "shopify-orders"] } },
     select: { lastSuccessAt: true },
   });
   const times = states.map((s) => s.lastSuccessAt).filter((d): d is Date => Boolean(d));

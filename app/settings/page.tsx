@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 const SYNC_LABELS: Record<string, string> = {
+  "shopify-orders": "Shopify orders (last 2 days)",
   "core-refresh": "Fans, fan activity and own ticket sales",
   "meta-adsets": "Meta ad spend per ad set",
   "manual-sales": "Venue ticket counts (manual)",
