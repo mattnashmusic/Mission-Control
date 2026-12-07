@@ -4,7 +4,7 @@ import DataFreshness from "@/components/DataFreshness";
 import { Section, Stat, Table } from "@/components/mc/ui";
 import { getLastUpdated } from "@/lib/data-sync";
 import { dateTime, eur, eur2, n } from "@/lib/format";
-import { merchDaily, merchOrders, merchProducts, merchSummary } from "@/lib/merch";
+import { addressProblems, merchDaily, merchOrders, merchProducts, merchSummary } from "@/lib/merch";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -16,12 +16,13 @@ export default async function MerchPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   const days = RANGES.includes(Number(params.days) as 7 | 30 | 90) ? Number(params.days) : 30;
   const q = params.q ?? "";
-  const [summary, daily, products, orders, lastUpdated] = await Promise.all([
+  const [summary, daily, products, orders, lastUpdated, addresses] = await Promise.all([
     merchSummary(days),
     merchDaily(days),
     merchProducts(days),
     merchOrders(q),
     getLastUpdated(),
+    addressProblems(14),
   ]);
 
   return (
@@ -46,6 +47,15 @@ export default async function MerchPage({ searchParams }: { searchParams: Promis
           <DataFreshness lastUpdated={lastUpdated?.toISOString() ?? null} />
         </div>
       </header>
+
+      <Link
+        href="/merch/addresses"
+        className={`block rounded-xl border px-4 py-3 text-sm ${addresses.length ? "border-amber-500/30 bg-amber-500/10 text-amber-100" : "border-[#222] bg-[#111] text-zinc-400"}`}
+      >
+        {addresses.length
+          ? `⚠ ${addresses.length} recent order${addresses.length === 1 ? " has" : "s have"} a shipping address that looks wrong — check before shipping →`
+          : "Address check: every recent shipping address looks fine →"}
+      </Link>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Orders" value={n(summary.orders)} sub={`${n(summary.units)} items · ${n(summary.customers)} customers`} />

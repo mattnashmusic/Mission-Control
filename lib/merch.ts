@@ -65,3 +65,25 @@ export async function merchOrders(q: string, limit = 100) {
     like
   );
 }
+
+// Recent orders (default last 14 days) whose shipping address fails a check.
+export async function addressProblems(days = 14) {
+  const { checkAddress } = await import("@/lib/address-check");
+  const since = addDays(amsterdamToday(), -days);
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ id: string; name: string; email: string | null; at: Date; address: Record<string, string | null> | null; items: string }>
+  >(
+    `select o.id, o.name, o.email, o."createdAt" as at, o."rawJson"->'shipping_address' as address,
+            string_agg(li.quantity || '× ' || li.title, ', ') as items
+     from "ShopifyOrder" o join "ShopifyOrderLineItem" li on li."shopifyOrderId" = o.id
+     where o."createdAt" > $1::date
+       and o."rawJson"->>'cancelled_at' is null
+       and coalesce(li.sku, '') not ilike 'TIX-%'
+       and coalesce((li."requiresShipping")::boolean, true)
+     group by o.id order by o."createdAt" desc`,
+    since
+  );
+  return rows
+    .map((r) => ({ ...r, problems: checkAddress(r.address) }))
+    .filter((r) => r.problems.length > 0);
+}
