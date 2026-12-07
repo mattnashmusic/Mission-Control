@@ -1,0 +1,4 @@
+-- Applied directly in Supabase as "refresh_fans_and_daily_sales".
+-- Defines public.mc_refresh_core(): rebuilds Fan, FanActivity and own-ticketing ShowDailySales
+-- from existing tables (read-only on them). Safe to run repeatedly. See Supabase for the full body:
+--   select pg_get_functiondef('public.mc_refresh_core'::regproc);
