@@ -5,6 +5,7 @@ export type NavItem = { href: string; label: string; icon: string };
 
 export const NAV_AREAS: NavItem[] = [
   { href: "/today", label: "Today", icon: "☀️" },
+  { href: "/inbox", label: "Inbox", icon: "📥" },
   { href: "/tours", label: "Tours", icon: "🎟️" },
   { href: "/merch", label: "Merch", icon: "📦" },
   { href: "/fans", label: "Fans", icon: "👥" },

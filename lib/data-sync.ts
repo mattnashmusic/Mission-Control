@@ -395,3 +395,10 @@ export async function getLastUpdated(): Promise<Date | null> {
   if (times.length === 0) return null;
   return new Date(Math.min(...times.map((d) => d.getTime())));
 }
+
+// Inbox (m@mattnash.com): pulled when the Inbox page opens, at most every 5 minutes.
+export async function refreshInbox(force = false) {
+  const { inboxConfig, syncInbox } = await import("@/lib/inbox");
+  if (!inboxConfig().password) return { key: "inbox", status: "skipped", reason: "MAIL_PASSWORD not set" } as SyncOutcome;
+  return runSync("inbox", 5 * 60 * 1000, force, () => syncInbox());
+}
