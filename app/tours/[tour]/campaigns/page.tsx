@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pill, Section, Stat, Table } from "@/components/mc/ui";
 import { eur, eur2, n } from "@/lib/format";
@@ -22,7 +23,12 @@ export default async function TourCampaigns({ params }: { params: Promise<{ tour
         <Section
           key={c.id}
           title={c.name}
-          action={<Pill tone={STATUS_TONE[c.status] ?? "plain"}>{c.status}</Pill>}
+          action={
+            <span className="flex items-center gap-3">
+              <Pill tone={STATUS_TONE[c.status] ?? "plain"}>{c.status}</Pill>
+              <Link href={`/campaigns/${c.slug}`} className="text-xs text-zinc-400 hover:text-white">Open campaign →</Link>
+            </span>
+          }
         >
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Stat label="Ad spend" value={eur(c.spend)} />

@@ -11,6 +11,8 @@ const SYNC_LABELS: Record<string, string> = {
   "meta-adsets": "Meta ad spend per ad set",
   "manual-sales": "Venue ticket counts (manual)",
   "eventbrite-freeze": "Rebirth Part 1 Eventbrite sales (kept for good)",
+  "eventbrite-history": "Older Eventbrite events → fans (once)",
+  "mailerlite-fans": "MailerLite subscribers → fans (daily)",
 };
 
 function when(date: Date | null) {

@@ -9,7 +9,8 @@ const inCampaign = (slug: string) =>
 
 export const SEGMENTS: Record<string, { label: string; hint: string; where: Prisma.Sql }> = {
   all: { label: "Everyone", hint: "every fan Mission Control knows", where: Prisma.sql`true` },
-  ticket: { label: "Bought a ticket", hint: "Eventbrite (Part 1) or mattnash.com", where: has("ticket_order") },
+  subscribed: { label: "On the email list", hint: "active MailerLite subscribers", where: has("subscribed") },
+  ticket: { label: "Bought a ticket", hint: "any Eventbrite event or mattnash.com", where: has("ticket_order") },
   checkin: { label: "Came to a show", hint: "scanned at the door", where: has("check_in") },
   merch: { label: "Bought merch", hint: "CD, vinyl and other store orders", where: has("merch_order") },
   superfans: {
@@ -25,8 +26,8 @@ export const SEGMENTS: Record<string, { label: string; hint: string; where: Pris
       and not ${has("ticket_order", inCampaign("rebirth-part-2-on-sale"))}`,
   },
   p1_no_p2: {
-    label: "Came to Part 1, not registered for Part 2",
-    hint: "past attendees who haven't signed up again",
+    label: "Came to a show, not registered for Part 2",
+    hint: "past attendees (any tour) who haven't signed up for Part 2",
     where: Prisma.sql`${has("check_in")} and not ${has("registration", inCampaign("rebirth-part-2-registrations"))}`,
   },
 };

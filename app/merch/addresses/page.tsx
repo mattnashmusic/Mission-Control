@@ -13,7 +13,7 @@ export default async function AddressCheckPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-8">
       <div className="space-y-1">
-        <Link href="/merch" className="text-xs text-zinc-500 hover:text-white">← Merch</Link>
+        <Link href="/today" className="text-xs text-zinc-500 hover:text-white">← Today</Link>
         <h1 className="text-2xl font-bold">Address check</h1>
         <p className="text-sm text-zinc-400">
           Merch orders from the last 14 days whose shipping address looks wrong — fix them in Shopify before the PostNL labels are made.

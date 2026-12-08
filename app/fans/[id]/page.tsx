@@ -12,6 +12,7 @@ const LABEL: Record<string, string> = {
   merch_order: "Bought merch",
   registration: "Registered",
   vote: "Voted for a city",
+  subscribed: "Joined the email list",
 };
 
 function detail(meta: Record<string, unknown> | null) {
@@ -19,7 +20,8 @@ function detail(meta: Record<string, unknown> | null) {
   const bits: string[] = [];
   if (meta.order) bits.push(`order ${meta.order}`);
   if (meta.tickets) bits.push(`${meta.tickets} ticket${meta.tickets === 1 ? "" : "s"}`);
-  if (meta.city && !meta.order) bits.push(String(meta.city));
+  if (meta.event) bits.push(String(meta.event));
+  if (meta.city && !meta.order && !meta.event) bits.push(String(meta.city));
   if (meta.source) bits.push(`via ${meta.source}`);
   return bits.join(" · ");
 }

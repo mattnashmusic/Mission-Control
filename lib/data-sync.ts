@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { syncShopifyOrdersToDb } from "@/lib/shopify-sync";
+import { getFshCampaignIds } from "@/lib/meta-fsh-campaigns";
 import {
   getAttendeeBasePrice,
   getDashboardDateKey,
@@ -93,14 +94,20 @@ async function refreshEventbriteFans(): Promise<SyncResult> {
       create temp table _eb on commit drop as
       select lower(trim(r.payload->'profile'->>'email')) as email,
              nullif(trim(r.payload->'profile'->>'name'), '') as name,
-             ts.id as show_id, ts.city, ts.country,
+             ts.id as show_id,
+             coalesce(ts.city, r.payload->>'eventCity') as city,
+             coalesce(ts.country, r.payload->>'eventCountry') as country,
              r."externalId" as attendee_id, r.payload->>'order_id' as order_id,
              (r.payload->>'created')::timestamptz as created,
              coalesce((r.payload->>'checked_in')::boolean, false) as checked_in,
-             coalesce((r.payload->'barcodes'->0->>'changed')::timestamptz, ts.date::timestamptz + interval '20 hours') as checked_in_at,
+             coalesce((r.payload->'barcodes'->0->>'changed')::timestamptz,
+                      ts.date::timestamptz + interval '20 hours',
+                      (r.payload->>'eventStart')::timestamptz) as checked_in_at,
              coalesce((r.payload->'costs'->'base_price'->>'major_value')::numeric, 0) as price,
-             (select c.id from "Campaign" c where c.slug = 'rebirth-part-1-on-sale') as campaign_id
-      from "RawRecord" r join "TourShow" ts on ts.id = r.payload->>'showId'
+             case when ts.id is not null then (select c.id from "Campaign" c join "Tour" t on t.id = c."tourId"
+                    where c."tourId" = ts."tourId" and c.type = 'tickets' limit 1) end as campaign_id,
+             r.payload->>'eventName' as event_name
+      from "RawRecord" r left join "TourShow" ts on ts.id = r.payload->>'showId'
       where r.source = 'eventbrite-attendee'
         and not coalesce((r.payload->>'cancelled')::boolean, false)
         and not coalesce((r.payload->>'refunded')::boolean, false)
@@ -125,10 +132,10 @@ async function refreshEventbriteFans(): Promise<SyncResult> {
       from (
         select email, 'ticket_order' as type, min(created) as at, order_id as source_id, max(campaign_id) as campaign_id,
                max(show_id) as show_id, sum(price)::float as value,
-               jsonb_build_object('order', order_id, 'tickets', count(*), 'city', max(city)) as meta
+               jsonb_build_object('order', order_id, 'tickets', count(*), 'city', max(city), 'event', max(event_name)) as meta
         from _eb group by email, order_id
         union all
-        select email, 'check_in', checked_in_at, attendee_id, null, show_id, null, jsonb_build_object('city', city)
+        select email, 'check_in', checked_in_at, attendee_id, null, show_id, null, jsonb_build_object('city', city, 'event', event_name)
         from _eb where checked_in
       ) x join "Fan" f on f.email = x.email
       on conflict (source, "sourceId", type) do update set
@@ -188,9 +195,60 @@ async function inBatches<T>(items: T[], size: number, fn: (item: T) => Promise<v
   }
 }
 
+
+const VINYL_RETARGET_META_ID = "120248175974360724";
+
+// Campaigns whose resultRule lists metaCampaignIds get every ad set of those Meta
+// campaigns linked automatically, so new ad sets are picked up without editing anything.
+// "env:fsh-prospecting" = the FSH campaign(s) from Vercel settings, minus the vinyl retarget.
+function resolveMetaCampaignIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  return ids.flatMap((id) => {
+    if (id === "env:fsh-prospecting") {
+      try {
+        return getFshCampaignIds().filter((c) => c !== VINYL_RETARGET_META_ID);
+      } catch {
+        return [];
+      }
+    }
+    return typeof id === "string" && /^\d+$/.test(id) ? [id] : [];
+  });
+}
+
+async function linkMetaCampaignAdSets(token: string) {
+  const campaigns = await prisma.campaign.findMany({ where: { status: { in: ["live", "planned"] } } });
+  let linked = 0;
+  for (const campaign of campaigns) {
+    const rule = (campaign.resultRule ?? {}) as { metaCampaignIds?: unknown };
+    for (const metaId of resolveMetaCampaignIds(rule.metaCampaignIds)) {
+      const url = new URL(`https://graph.facebook.com/${META_VERSION}/${metaId}/adsets`);
+      url.searchParams.set("fields", "id,name");
+      url.searchParams.set("limit", "200");
+      url.searchParams.set("effective_status", JSON.stringify(["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"]));
+      url.searchParams.set("access_token", token);
+      try {
+        const page = await metaGet<{ data?: Array<{ id: string; name?: string }> }>(url.toString());
+        for (const adSet of page.data ?? []) {
+          await prisma.campaignAdSet.upsert({
+            where: { campaignId_adSetId: { campaignId: campaign.id, adSetId: adSet.id } },
+            create: { id: randomUUID(), campaignId: campaign.id, adSetId: adSet.id, label: adSet.name ?? null },
+            update: { label: adSet.name ?? null },
+          });
+          linked += 1;
+        }
+      } catch (error) {
+        console.warn(`Could not list ad sets of Meta campaign ${metaId}:`, error);
+      }
+    }
+  }
+  return linked;
+}
+
 async function refreshMetaAdSets(): Promise<SyncResult> {
   const token = process.env.META_ACCESS_TOKEN;
   if (!token) throw new Error("Missing META_ACCESS_TOKEN");
+
+  const linked = await linkMetaCampaignAdSets(token);
 
   const links = await prisma.campaignAdSet.findMany({
     select: { adSetId: true, campaignId: true, campaign: { select: { status: true } } },
@@ -284,7 +342,7 @@ async function refreshMetaAdSets(): Promise<SyncResult> {
   });
 
   if (failed.length === todo.length) throw new Error(`Meta: every ad set failed (${failed.length})`);
-  return { adSets: todo.length, rows, failed };
+  return { adSets: todo.length, rows, failed, linked };
 }
 
 // ─── Eventbrite (Part 1): copy every attendee once and keep it for good ───
@@ -368,6 +426,176 @@ async function freezeEventbrite(): Promise<SyncResult> {
   return { attendeesByShow: summary };
 }
 
+
+// ─── Eventbrite history: every past event on the account (older tours too) ───
+// Attendees are kept like Part 1's (RawRecord "eventbrite-attendee", showId null
+// when the event isn't one of Mission Control's shows) so they become fans.
+
+type EventbriteEvent = {
+  id: string;
+  name?: { text?: string };
+  start?: { utc?: string; local?: string };
+  status?: string;
+  capacity?: number;
+  venue?: { name?: string; address?: { city?: string; country?: string } } | null;
+};
+
+async function eventbriteGet<T>(path: string, token: string): Promise<T> {
+  const response = await fetch(`https://www.eventbriteapi.com/v3${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Eventbrite ${path}: ${response.status} ${(await response.text()).slice(0, 200)}`);
+  return (await response.json()) as T;
+}
+
+async function importEventbriteHistory(): Promise<SyncResult> {
+  const token = process.env.EVENTBRITE_PRIVATE_TOKEN;
+  if (!token) throw new Error("Missing EVENTBRITE_PRIVATE_TOKEN");
+
+  const orgs = await eventbriteGet<{ organizations?: Array<{ id: string }> }>("/users/me/organizations/", token);
+  const known = new Set(
+    (await prisma.tourShow.findMany({ where: { eventbriteEventId: { not: null } }, select: { eventbriteEventId: true } })).map((s) => s.eventbriteEventId!)
+  );
+  const done = new Set(
+    (await prisma.rawRecord.findMany({ where: { source: "eventbrite-event" }, select: { externalId: true } })).map((r) => r.externalId)
+  );
+
+  const events: EventbriteEvent[] = [];
+  for (const org of orgs.organizations ?? []) {
+    let continuation: string | undefined;
+    do {
+      const page = await eventbriteGet<{ events?: EventbriteEvent[]; pagination?: { has_more_items?: boolean; continuation?: string } }>(
+        `/organizations/${org.id}/events/?status=all&expand=venue&page_size=50${continuation ? `&continuation=${continuation}` : ""}`,
+        token
+      );
+      events.push(...(page.events ?? []));
+      continuation = page.pagination?.has_more_items ? page.pagination.continuation : undefined;
+    } while (continuation);
+  }
+
+  const imported: Record<string, number> = {};
+  const now = Date.now();
+  for (const event of events) {
+    if (event.status === "draft" || event.status === "canceled") continue;
+    if (!event.start?.utc || new Date(event.start.utc).getTime() > now) continue; // only past events
+    if (known.has(event.id) || done.has(event.id)) continue; // Rebirth Part 1 shows are handled by freezeEventbrite
+    const attendees: EventbriteAttendee[] = [];
+    let page = 1;
+    let more = false;
+    do {
+      const json = await eventbriteGet<{ attendees?: EventbriteAttendee[]; pagination?: { has_more_items?: boolean } }>(
+        `/events/${event.id}/attendees/?page=${page}`,
+        token
+      );
+      attendees.push(...(json.attendees ?? []));
+      more = json.pagination?.has_more_items ?? false;
+      page += 1;
+    } while (more);
+
+    const extra = {
+      eventId: event.id,
+      showId: null,
+      eventName: event.name?.text ?? null,
+      eventStart: event.start?.utc ?? null,
+      eventCity: event.venue?.address?.city ?? null,
+      eventCountry: event.venue?.address?.country ?? null,
+    };
+    await prisma.$transaction([
+      ...attendees
+        .filter((a) => a.id)
+        .map((a) =>
+          prisma.rawRecord.upsert({
+            where: { source_externalId: { source: "eventbrite-attendee", externalId: a.id! } },
+            create: { id: randomUUID(), source: "eventbrite-attendee", externalId: a.id!, payload: { ...extra, ...a } as unknown as Prisma.InputJsonValue },
+            update: {},
+          })
+        ),
+      prisma.rawRecord.upsert({
+        where: { source_externalId: { source: "eventbrite-event", externalId: event.id } },
+        create: {
+          id: randomUUID(),
+          source: "eventbrite-event",
+          externalId: event.id,
+          payload: { ...event, attendeeCount: attendees.length } as unknown as Prisma.InputJsonValue,
+        },
+        update: { payload: { ...event, attendeeCount: attendees.length } as unknown as Prisma.InputJsonValue, fetchedAt: new Date() },
+      }),
+    ]);
+    imported[`${extra.eventCity ?? "?"} ${extra.eventStart?.slice(0, 10) ?? ""}`] = attendees.length;
+  }
+  return { eventsFound: events.length, imported };
+}
+
+// ─── MailerLite: every active subscriber is a fan ───
+
+type MailerLiteSubscriber = {
+  id: string;
+  email: string;
+  subscribed_at?: string | null;
+  created_at?: string | null;
+  fields?: Record<string, string | null>;
+};
+
+async function importMailerLiteFans(): Promise<SyncResult> {
+  const token = process.env.MAILERLITE_API_TOKEN || process.env.MAILERLITE_TOKEN || process.env.MAILERLITE_API_KEY;
+  if (!token) throw new Error("Missing MAILERLITE_API_TOKEN");
+
+  const rows: Array<{ id: string; email: string; name: string | null; city: string | null; country: string | null; at: string }> = [];
+  let cursor: string | null = null;
+  do {
+    const url = new URL("https://connect.mailerlite.com/api/subscribers");
+    url.searchParams.set("filter[status]", "active");
+    url.searchParams.set("limit", "100");
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`MailerLite ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    const json = (await response.json()) as { data?: MailerLiteSubscriber[]; meta?: { next_cursor?: string | null } };
+    for (const sub of json.data ?? []) {
+      const email = sub.email?.trim().toLowerCase();
+      if (!email || !email.includes("@")) continue;
+      const f = sub.fields ?? {};
+      const name = [f.name, f.last_name].filter(Boolean).join(" ").trim() || null;
+      rows.push({
+        id: sub.id,
+        email,
+        name,
+        city: f.city || null,
+        country: f.country || null,
+        at: sub.subscribed_at || sub.created_at || new Date().toISOString(),
+      });
+    }
+    cursor = json.meta?.next_cursor ?? null;
+    // Stay well under MailerLite's 120 requests/minute, leaving room for live sign-ups.
+    if (cursor) await new Promise((r) => setTimeout(r, 700));
+  } while (cursor);
+
+  const payload = JSON.stringify(rows);
+  const [, fans, activities] = await prisma.$transaction([
+    prisma.$executeRaw`
+      create temp table _ml on commit drop as
+      select * from jsonb_to_recordset(${payload}::jsonb) as x(id text, email text, name text, city text, country text, at timestamptz)`,
+    prisma.$executeRaw`
+      insert into "Fan" (id, email, name, city, country, "firstSeenAt", "lastSeenAt", "updatedAt")
+      select gen_random_uuid()::text, email, max(name), max(city), max(country), min(at), min(at), now() from _ml group by email
+      on conflict (email) do update set
+        name = coalesce("Fan".name, excluded.name),
+        city = coalesce("Fan".city, excluded.city),
+        country = coalesce("Fan".country, excluded.country),
+        "firstSeenAt" = least("Fan"."firstSeenAt", excluded."firstSeenAt"),
+        "updatedAt" = now()`,
+    prisma.$executeRaw`
+      insert into "FanActivity" (id, "fanId", type, "occurredAt", source, "sourceId", meta)
+      select gen_random_uuid()::text, f.id, 'subscribed', m.at, 'mailerlite', m.id, null
+      from _ml m join "Fan" f on f.email = m.email
+      on conflict (source, "sourceId", type) do nothing`,
+  ]);
+  return { subscribers: rows.length, fansTouched: fans, newSubscribeEvents: activities };
+}
+
 // ─── Entry points ───
 
 export async function refreshAll({ force = false }: { force?: boolean } = {}) {
@@ -376,6 +604,10 @@ export async function refreshAll({ force = false }: { force?: boolean } = {}) {
   const shopify = await runSync("shopify-orders", STALE_AFTER_MS, force, async () => ({
     result: await syncShopifyOrdersToDb(2),
   }));
+  // Fan sources that write to the fan list run one after another, before the scoring
+  // refresh: older Eventbrite events (imported once) and MailerLite (once a day).
+  const history = await runSync("eventbrite-history", Number.POSITIVE_INFINITY, false, importEventbriteHistory);
+  const mailerlite = await runSync("mailerlite-fans", 24 * 60 * 60 * 1000, false, importMailerLiteFans);
   const outcomes = await Promise.all([
     runSync("core-refresh", STALE_AFTER_MS, force, refreshCore),
     runSync("manual-sales", STALE_AFTER_MS, force, refreshManualSales),
@@ -383,7 +615,7 @@ export async function refreshAll({ force = false }: { force?: boolean } = {}) {
     // Part 1 is over: pull Eventbrite once and never again (unless forced from the nightly job).
     runSync("eventbrite-freeze", Number.POSITIVE_INFINITY, false, freezeEventbrite),
   ]);
-  return [shopify, ...outcomes];
+  return [shopify, history, mailerlite, ...outcomes];
 }
 
 export async function getLastUpdated(): Promise<Date | null> {

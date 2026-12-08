@@ -1,5 +1,6 @@
 import Link from "next/link";
 import DataFreshness from "@/components/DataFreshness";
+import FansTabs from "./FansTabs";
 import { Section, Stat, Table } from "@/components/mc/ui";
 import { getLastUpdated } from "@/lib/data-sync";
 import { fanFacets, listFans, readFilters, segmentCounts, SEGMENTS, type FanFilters } from "@/lib/fans";
@@ -40,10 +41,11 @@ export default async function FansPage({ searchParams }: { searchParams: Promise
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Fans</h1>
-          <p className="mt-1 text-sm text-zinc-400">Everyone who bought, registered, voted or came to a show — one row per email.</p>
+          <p className="mt-1 text-sm text-zinc-400">Everyone on the email list or who bought, registered, voted or came to a show — one row per email.</p>
         </div>
         <DataFreshness lastUpdated={lastUpdated?.toISOString() ?? null} />
       </header>
+      <FansTabs />
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Fans" value={n(counts.all)} />
@@ -122,7 +124,7 @@ export default async function FansPage({ searchParams }: { searchParams: Promise
         </span>
       </div>
       <p className="text-xs text-zinc-500">
-        Engagement: show check-in 30, ticket order 20, merch order 15, registration 5, tour vote 3 — older actions count for less (about half after 8 months).
+        Engagement: show check-in 30, ticket order 20, merch order 15, registration 5, tour vote 3, email sign-up 1 — older actions count for less (about half after 8 months).
       </p>
     </div>
   );

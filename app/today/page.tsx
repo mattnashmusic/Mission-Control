@@ -1,9 +1,10 @@
 import Link from "next/link";
 import DataFreshness from "@/components/DataFreshness";
-import { Bar, Section, Stat, Table } from "@/components/mc/ui";
+import { Section, Stat, Table } from "@/components/mc/ui";
 import { getLastUpdated } from "@/lib/data-sync";
-import { eur, eur2, n, showDate } from "@/lib/format";
-import { attention, nextShows, runningCampaigns, weekNumbers } from "@/lib/home";
+import { eur, eur2, n } from "@/lib/format";
+import { attention, runningCampaigns, weekNumbers } from "@/lib/home";
+import { addressProblems } from "@/lib/merch";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -11,14 +12,14 @@ export const maxDuration = 300;
 const AREA: Record<string, string> = { tour: "Tours", merch: "Merch", fans: "Fans" };
 
 export default async function TodayPage() {
-  const [campaigns, week, alerts, shows, lastUpdated] = await Promise.all([
+  const [campaigns, week, alerts, addresses, lastUpdated] = await Promise.all([
     runningCampaigns(),
     weekNumbers(),
     attention(),
-    nextShows(),
+    addressProblems(14),
     getLastUpdated(),
   ]);
-  const needsAttention = alerts.unsent.length + alerts.webhookErrors + alerts.syncErrors.length;
+  const needsAttention = alerts.unsent.length + alerts.webhookErrors + alerts.syncErrors.length + addresses.length;
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
@@ -44,6 +45,12 @@ export default async function TodayPage() {
               <Link className="underline" href="/tours/rebirth-part-2/tickets">see Tickets</Link>.
             </div>
           )}
+          {addresses.length > 0 && (
+            <div>
+              {addresses.length} recent merch order{addresses.length === 1 ? " has" : "s have"} a shipping address that looks wrong —{" "}
+              <Link className="underline" href="/merch/addresses">check before shipping</Link>.
+            </div>
+          )}
           {alerts.syncErrors.map((s) => (
             <div key={s.key}>
               Data sync &quot;{s.key}&quot; failed: {s.message?.slice(0, 160)} — <Link className="underline" href="/settings">Settings</Link>
@@ -64,43 +71,19 @@ export default async function TodayPage() {
           {campaigns.map((c) => (
             <tr key={c.slug}>
               <td>
-                {c.tourSlug ? (
-                  <Link href={`/tours/${c.tourSlug}/campaigns`} className="hover:underline">{c.name}</Link>
-                ) : c.slug === "fsh-funnel" ? (
-                  <Link href="/fsh" className="hover:underline">{c.name}</Link>
-                ) : (
-                  c.name
-                )}
+                <Link href={`/campaigns/${c.slug}`} className="hover:underline">{c.name}</Link>
               </td>
               <td className="text-zinc-400">{AREA[c.area] ?? c.area}</td>
               <td>{eur(c.spend7)}</td>
               <td>{n(c.results7)} <span className="text-xs text-zinc-500">{c.resultLabel}</span></td>
               <td>{c.results7 ? eur2(c.spend7 / c.results7) : "—"}</td>
-              <td>{eur(c.spendTotal)}</td>
-              <td>{n(c.resultsTotal)}</td>
+              <td>{eur(c.spend)}</td>
+              <td>{n(c.results)}</td>
             </tr>
           ))}
         </Table>
       </Section>
 
-      <Section title="Next shows">
-        <Table head={["Show", "Date", "Tickets", "Sold"]}>
-          {shows.map((s) => (
-            <tr key={s.slug}>
-              <td>
-                <Link href={`/tours/${s.tour}/shows/${s.slug}`} className="hover:underline">{s.city}</Link>
-              </td>
-              <td className="text-zinc-400">{showDate(s.date, true)}</td>
-              <td className="text-zinc-400">{s.ticketing === "own" ? "mattnash.com" : s.ticketing === "venue" ? "Venue" : "Eventbrite"}</td>
-              <td>
-                <span className="inline-flex items-center gap-3">
-                  {n(s.sold)}{s.capacity ? ` / ${n(s.capacity)}` : ""} <Bar value={s.sold} max={s.capacity} />
-                </span>
-              </td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
     </div>
   );
 }

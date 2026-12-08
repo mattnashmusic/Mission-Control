@@ -292,7 +292,8 @@ export async function getShowExtras(tour: TourSummary, show: ShowRow) {
     Array<{ kind: string; pageSlug: string; section: string | null; source: string | null; campaign: string; signups: number }>
   >`
     select p.kind, p."pageSlug", p.section, p.source, c.name as campaign,
-           (select count(*) from "FanActivity" fa where fa."campaignId" = p."campaignId" and fa."showId" = p."showId")::int as signups
+           (select count(*) from "FanActivity" fa where fa."campaignId" = p."campaignId"
+              and (fa."showId" = p."showId" or (p.source is not null and fa.meta->>'source' = p.source)))::int as signups
     from "CampaignPage" p join "Campaign" c on c.id = p."campaignId"
     where p."showId" = ${show.id} order by c."createdAt"`;
 
