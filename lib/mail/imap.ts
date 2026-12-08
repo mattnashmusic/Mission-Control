@@ -100,6 +100,39 @@ export class Imap {
     return line.replace("* SEARCH", "").trim().split(/\s+/).filter(Boolean).map(Number);
   }
 
+  // Folder names plus flags, e.g. { name: "Sent Items", flags: ["\\Sent"] }.
+  async list() {
+    const res = await this.command('LIST "" "*"');
+    return res.untagged
+      .filter((u) => u.line.startsWith("* LIST"))
+      .map((u) => {
+        const m = u.line.match(/^\* LIST \(([^)]*)\) (?:"[^"]*"|NIL) (.+)$/);
+        if (!m) return null;
+        const raw = m[2].trim();
+        return { flags: m[1].split(" ").filter(Boolean), name: raw.startsWith('"') ? raw.slice(1, -1).replace(/\\"/g, '"') : raw };
+      })
+      .filter((x): x is { flags: string[]; name: string } => Boolean(x));
+  }
+
+  // The mailbox's Sent folder (by the \Sent flag, else by common names).
+  async sentFolder() {
+    const folders = await this.list();
+    return (
+      folders.find((f) => f.flags.some((flag) => flag.toLowerCase() === "\\sent"))?.name ??
+      folders.find((f) => /^(sent items|sent|gesendete objekte|verzonden items|inbox\.sent)$/i.test(f.name))?.name ??
+      null
+    );
+  }
+
+  // UID SEARCH FROM/TO an address since a date.
+  async searchAddress(field: "FROM" | "TO", email: string, since: Date) {
+    const d = since.toUTCString().split(" ");
+    const safe = email.replace(/["\\\r\n]/g, "");
+    const res = await this.command(`UID SEARCH ${field} "${safe}" SINCE ${Number(d[1])}-${d[2]}-${d[3]}`);
+    const line = res.untagged.find((u) => u.line.startsWith("* SEARCH"))?.line ?? "";
+    return line.replace("* SEARCH", "").trim().split(/\s+/).filter(Boolean).map(Number);
+  }
+
   // Whole raw message (first 200 KB), without marking it as read.
   async fetchRaw(uid: number): Promise<string | null> {
     const res = await this.command(`UID FETCH ${uid} (UID BODY.PEEK[]<0.200000>)`);

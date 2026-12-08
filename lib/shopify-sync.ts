@@ -99,7 +99,7 @@ function getShopifyEnv() {
   };
 }
 
-async function getShopifyAccessToken() {
+export async function getShopifyAccessToken() {
   const { shop, clientId, clientSecret } = getShopifyEnv();
 
   const body = new URLSearchParams({

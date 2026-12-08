@@ -68,12 +68,16 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             <div className="flex items-baseline justify-between gap-3">
               <div className="truncate text-sm font-medium">
                 {r.payload.fromName ?? r.payload.fromEmail}
+                {r.payload.language && !/^english$/i.test(r.payload.language) ? (
+                  <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">{r.payload.language}</span>
+                ) : null}
                 {r.payload.status === "drafted" && r.payload.draft ? <span className="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">draft ready</span> : null}
+                {r.payload.status === "new" && config.aiKey ? <span className="ml-2 rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-500">drafting…</span> : null}
               </div>
               <div className="shrink-0 text-xs text-zinc-500">{dateTime(r.payload.date)}</div>
             </div>
             <div className="truncate text-sm text-zinc-300">{r.payload.subject}</div>
-            <div className="truncate text-xs text-zinc-500">{r.payload.text.slice(0, 160)}</div>
+            <div className="truncate text-xs text-zinc-500">{(r.payload.translation ?? r.payload.text).slice(0, 160)}</div>
           </Link>
         ))}
       </div>

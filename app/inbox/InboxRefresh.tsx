@@ -23,7 +23,7 @@ export default function InboxRefresh() {
 
   return (
     <div className="flex items-center gap-3 text-xs text-zinc-500">
-      <span>{pending ? "Checking mail and drafting replies…" : error ? <span className="text-amber-300">{error}</span> : "Up to date"}</span>
+      <span>{pending ? "Checking for new mail…" : error ? <span className="text-amber-300">{error}</span> : "Up to date"}</span>
       <button
         type="button"
         disabled={pending}

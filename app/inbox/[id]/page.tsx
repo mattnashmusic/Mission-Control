@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { markDoneAction, redraftAction, saveDraftAction, sendReplyAction } from "@/app/actions/inbox";
+import { markDoneAction, redraftAction, replacementAction, saveDraftAction, sendReplyAction } from "@/app/actions/inbox";
+import SubmitButton from "../SubmitButton";
 import { dateTime, eur2 } from "@/lib/format";
-import { getInboxMessage, inboxConfig, senderContext } from "@/lib/inbox";
+import { describeShipping, getInboxMessage, inboxConfig, senderContext } from "@/lib/inbox";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -35,7 +36,16 @@ export default async function InboxMessagePage({ params, searchParams }: { param
           </div>
         )}
 
-        <div className="whitespace-pre-wrap rounded-xl border border-[#222] bg-[#111] p-4 text-sm leading-relaxed text-zinc-200">{m.text || "(no text)"}</div>
+        {m.translation && (
+          <div className="space-y-1">
+            <div className="text-xs uppercase tracking-[0.12em] text-sky-300">English translation{m.language ? ` · from ${m.language}` : ""}</div>
+            <div className="whitespace-pre-wrap rounded-xl border border-sky-500/20 bg-sky-500/5 p-4 text-sm leading-relaxed text-zinc-100">{m.translation}</div>
+          </div>
+        )}
+        <div className="space-y-1">
+          {m.translation && <div className="text-xs uppercase tracking-[0.12em] text-zinc-500">Original</div>}
+          <div className="whitespace-pre-wrap rounded-xl border border-[#222] bg-[#111] p-4 text-sm leading-relaxed text-zinc-200">{m.text || "(no text)"}</div>
+        </div>
 
         {m.status === "replied" ? (
           <div className="space-y-2">
@@ -47,7 +57,8 @@ export default async function InboxMessagePage({ params, searchParams }: { param
             <input type="hidden" name="id" value={id} />
             <div className="text-xs uppercase tracking-[0.12em] text-zinc-500">
               Reply to {m.fromEmail}
-              {m.draftedAt ? ` · drafted ${dateTime(m.draftedAt)} — check it before sending` : ""}
+              {m.draftedAt ? ` · drafted ${dateTime(m.draftedAt)} — check it before sending` : aiKey && m.status === "new" ? " · a draft is being written in the background, refresh in a moment" : ""}
+              {m.draftError ? <span className="text-amber-300"> · drafting failed: {m.draftError}</span> : null}
             </div>
             <textarea
               name="text"
@@ -57,12 +68,16 @@ export default async function InboxMessagePage({ params, searchParams }: { param
               className="w-full rounded-xl border border-[#333] bg-[#0b0b0b] p-3 text-sm leading-relaxed outline-none focus:border-white/40"
             />
             <div className="flex flex-wrap gap-2">
-              <button formAction={sendReplyAction} className="rounded-md bg-white px-4 py-1.5 text-sm font-medium text-black hover:bg-zinc-200">
+              <SubmitButton action={sendReplyAction} busy="Sending…" className="rounded-md bg-white px-4 py-1.5 text-sm font-medium text-black hover:bg-zinc-200">
                 Send reply
-              </button>
-              <button formAction={saveDraftAction} className={btn}>Save draft</button>
-              {aiKey && <button formAction={redraftAction} className={btn}>{m.draft ? "Redraft" : "Draft reply"}</button>}
-              {m.status !== "done" && <button formAction={markDoneAction} className={btn}>Done, no reply</button>}
+              </SubmitButton>
+              <SubmitButton action={saveDraftAction} busy="Saving…" className={btn}>Save draft</SubmitButton>
+              {aiKey && (
+                <SubmitButton action={redraftAction} busy="Reading the conversation and drafting…" className={btn}>
+                  {m.draft ? "Redraft" : "Draft reply"}
+                </SubmitButton>
+              )}
+              {m.status !== "done" && <SubmitButton action={markDoneAction} busy="…" className={btn}>Done, no reply</SubmitButton>}
             </div>
             <p className="text-xs text-zinc-500">Sends from {inboxConfig().user} as a reply in the same thread. Nothing is sent until you press Send reply.</p>
           </form>
@@ -112,12 +127,43 @@ export default async function InboxMessagePage({ params, searchParams }: { param
           <div className="rounded-xl border border-[#222] bg-[#111] p-4">
             <div className="text-xs uppercase tracking-[0.12em] text-zinc-500">Merch orders</div>
             <ul className="mt-2 space-y-2 text-xs">
-              {ctx.merch.map((o) => (
-                <li key={o.id}>
-                  <a href={`https://admin.shopify.com/store/ypfvvv-es/orders/${o.id}`} target="_blank" rel="noreferrer" className="hover:underline">{o.name} ↗</a> · {dateTime(o.at)} · {eur2(o.total)}
-                  <div className="text-zinc-500">{o.items}</div>
-                </li>
-              ))}
+              {ctx.merch.map((o) => {
+                const track = o.live?.shipments[0]?.tracking[0];
+                const shipped = Boolean(o.live?.shipments.length);
+                return (
+                  <li key={o.id} className="space-y-1">
+                    <div>
+                      <a href={`https://admin.shopify.com/store/ypfvvv-es/orders/${o.id}`} target="_blank" rel="noreferrer" className="hover:underline">{o.name} ↗</a> · {dateTime(o.at)} · {eur2(o.total)}
+                    </div>
+                    <div className="text-zinc-500">{o.items}</div>
+                    <div className={shipped ? "text-zinc-300" : "text-amber-300"}>
+                      {describeShipping(o)}
+                      {track?.url && (
+                        <>
+                          {" · "}
+                          <a href={track.url} target="_blank" rel="noreferrer" className="underline">track ↗</a>
+                        </>
+                      )}
+                    </div>
+                    {o.replacement ? (
+                      <div className="text-emerald-300">Replacement {o.replacement.name} created</div>
+                    ) : shipped ? (
+                      <details>
+                        <summary className="cursor-pointer text-zinc-400 hover:text-white">Send a replacement…</summary>
+                        <form className="mt-2 space-y-2">
+                          <input type="hidden" name="id" value={id} />
+                          <input type="hidden" name="orderId" value={o.id} />
+                          <input name="reason" placeholder="Reason (e.g. lost in the post)" className="w-full rounded-md border border-[#333] bg-[#0b0b0b] px-2 py-1 text-xs outline-none focus:border-white/40" />
+                          <SubmitButton action={replacementAction} busy="Creating…" className="rounded-md border border-[#333] px-2 py-1 text-xs text-zinc-200 hover:text-white">
+                            Create free replacement order
+                          </SubmitButton>
+                          <p className="text-[11px] text-zinc-500">Same items and address at €0, tagged “replacement”, no receipt emailed. It joins the PostNL queue like any new order.</p>
+                        </form>
+                      </details>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

@@ -3,9 +3,11 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { authConfigured, SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
 import { refreshInbox } from "@/lib/data-sync";
-import { draftReply, saveDraft, sendReply, setStatus } from "@/lib/inbox";
+import { draftPending, draftReply, saveDraft, sendReply, setStatus } from "@/lib/inbox";
+import { createReplacementOrder } from "@/lib/shopify-admin";
 
 async function requireSignedIn() {
   if (!authConfigured()) return;
@@ -13,9 +15,22 @@ async function requireSignedIn() {
   if (!(await verifySessionValue(store.get(SESSION_COOKIE)?.value))) throw new Error("Not signed in");
 }
 
+// Checking mail only copies new messages (quick); drafting runs after the response,
+// so the page and its buttons stay usable while replies are written.
+function draftInBackground() {
+  after(async () => {
+    try {
+      await draftPending(6);
+    } catch (error) {
+      console.error("Background drafting failed:", error);
+    }
+  });
+}
+
 export async function syncInboxIfStale() {
   await requireSignedIn();
   const outcome = await refreshInbox(false);
+  draftInBackground();
   if (outcome.status === "ok") revalidatePath("/inbox", "layout");
   return { ran: outcome.status === "ok", error: outcome.status === "error" ? outcome.error : null };
 }
@@ -23,6 +38,7 @@ export async function syncInboxIfStale() {
 export async function syncInboxNow() {
   await requireSignedIn();
   const outcome = await refreshInbox(true);
+  draftInBackground();
   revalidatePath("/inbox", "layout");
   return { ran: outcome.status === "ok", error: outcome.status === "error" ? outcome.error : outcome.status === "skipped" ? outcome.reason : null };
 }
@@ -57,7 +73,7 @@ export async function saveDraftAction(formData: FormData) {
 export async function redraftAction(formData: FormData) {
   await requireSignedIn();
   const id = String(formData.get("id"));
-  let message = "New draft written.";
+  let message = "New draft written — it read the whole conversation and the live order status.";
   try {
     const draft = await draftReply(id);
     if (!draft) message = "Claude thinks this one doesn't need a reply.";
@@ -72,4 +88,19 @@ export async function markDoneAction(formData: FormData) {
   const id = String(formData.get("id"));
   await setStatus(id, formData.get("reopen") ? "drafted" : "done");
   await back(id, formData.get("reopen") ? "Moved back to open." : "Marked as done — no reply sent.");
+}
+
+export async function replacementAction(formData: FormData) {
+  await requireSignedIn();
+  const id = String(formData.get("id"));
+  const orderId = String(formData.get("orderId"));
+  const reason = String(formData.get("reason") ?? "").trim() || "parcel lost in the post";
+  let message: string;
+  try {
+    const r = await createReplacementOrder(orderId, reason);
+    message = `Replacement ${r.name} created for ${r.original} — it's in Shopify as a free order and will go out with the next PostNL batch.`;
+  } catch (error) {
+    message = `⚠ ${error instanceof Error ? error.message : "Couldn't create the replacement"}`;
+  }
+  await back(id, message);
 }
