@@ -64,6 +64,7 @@ export async function syncInbox({ maxNew = 40 } = {}) {
   const { user } = inboxConfig();
   const imap = await openImap();
   let added = 0;
+  let answeredElsewhere = 0;
   try {
     const { uidValidity } = await imap.select("INBOX");
     const uids = await imap.searchSince(new Date(Date.now() - 21 * 86400000));
@@ -100,10 +101,47 @@ export async function syncInbox({ maxNew = 40 } = {}) {
       });
       added += 1;
     }
+    // Anything already answered from another device (Mail on phone/laptop) moves to Replied.
+    answeredElsewhere = await markAnsweredElsewhere(imap);
   } finally {
     await imap.logout();
   }
-  return { added };
+  return { added, answeredElsewhere };
+}
+
+// For each sender with open messages: if the Sent folder has a mail to them dated
+// after their latest open message, that conversation has been answered.
+async function markAnsweredElsewhere(imap: Imap) {
+  const open = await listInbox("open");
+  if (open.length === 0) return 0;
+  const sent = await imap.sentFolder();
+  if (!sent) return 0;
+  await imap.select(sent);
+
+  const bySender = new Map<string, Row[]>();
+  for (const row of open) bySender.set(row.payload.fromEmail, [...(bySender.get(row.payload.fromEmail) ?? []), row]);
+
+  let marked = 0;
+  for (const [email, rows] of bySender) {
+    const oldest = rows.reduce((min, r) => (r.payload.date < min ? r.payload.date : min), rows[0].payload.date);
+    const uids = await imap.searchAddress("TO", email, new Date(new Date(oldest).getTime() - 86400000));
+    if (uids.length === 0) continue;
+    const replies: Array<{ date: string; text: string }> = [];
+    for (const uid of uids.slice(-5)) {
+      const raw = await imap.fetchRaw(uid);
+      if (!raw) continue;
+      const mail = parseMail(raw);
+      const date = new Date(mail.headers["date"] ?? 0);
+      if (!Number.isNaN(date.getTime())) replies.push({ date: date.toISOString(), text: stripQuoted(mail.text) || mail.text });
+    }
+    for (const row of rows) {
+      const reply = replies.filter((r) => r.date > row.payload.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+      if (!reply) continue;
+      await save(row.id, { ...row.payload, status: "replied", reply: reply.text.slice(0, 5000), repliedAt: reply.date });
+      marked += 1;
+    }
+  }
+  return marked;
 }
 
 // Drafts replies for messages that don't have one yet (run in the background).
