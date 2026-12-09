@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { authConfigured, SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
 import { refreshInbox } from "@/lib/data-sync";
-import { draftPending, draftReply, saveDraft, sendReply, setStatus } from "@/lib/inbox";
+import { draftPending, draftReply, saveDraft, sendReply, setStatus, setStatusForSender } from "@/lib/inbox";
 import { createReplacementOrder } from "@/lib/shopify-admin";
 
 async function requireSignedIn() {
@@ -103,4 +103,14 @@ export async function replacementAction(formData: FormData) {
     message = `⚠ ${error instanceof Error ? error.message : "Couldn't create the replacement"}`;
   }
   await back(id, message);
+}
+
+// Dismiss: everything open from one sender → Done (from the list or a message page).
+export async function dismissSenderAction(formData: FormData) {
+  await requireSignedIn();
+  const email = String(formData.get("email") ?? "");
+  const backTo = String(formData.get("back") ?? "/inbox");
+  const n = email ? await setStatusForSender(email, "done") : 0;
+  revalidatePath("/inbox", "layout");
+  redirect(`${backTo}${backTo.includes("?") ? "&" : "?"}msg=${encodeURIComponent(`Marked ${n} email${n === 1 ? "" : "s"} from ${email} as done.`)}`);
 }

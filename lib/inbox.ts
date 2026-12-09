@@ -24,7 +24,7 @@ export function inboxConfig() {
   };
 }
 
-export type InboxStatus = "new" | "drafted" | "replied" | "done" | "auto";
+export type InboxStatus = "new" | "drafted" | "replied" | "done" | "auto" | "skip";
 export type InboxMessage = {
   uid: number;
   uidValidity: string;
@@ -47,7 +47,17 @@ export type InboxMessage = {
 
 type Row = { id: string; externalId: string; payload: InboxMessage };
 
-const AUTOMATED = /(no-?reply|mailer-daemon|postmaster|notifications?@|newsletter|bounce|@shopify\.com|@mailerlite|@eventbrite|@facebookmail|@google\.com|@stripe\.com|@paypal\.)/i;
+const AUTOMATED = /(no-?reply|mailer-daemon|postmaster|notifications?[@.]|newsletter|bounce|info@mail\.|@shopify\.com|@mailerlite|@eventbrite|@facebookmail|@google\.com|@stripe\.com|@paypal\.|@zapier\.com|@resend\.com|@vercel\.com|@supabase\.)/i;
+
+// Newsletters and promos carry a List-Unsubscribe header or a bulk/auto marker.
+function isBulk(headers: Record<string, string>) {
+  return Boolean(
+    headers["list-unsubscribe"] ||
+      headers["list-id"] ||
+      /^(bulk|list|junk)$/i.test(headers["precedence"] ?? "") ||
+      (headers["auto-submitted"] && !/^no$/i.test(headers["auto-submitted"]))
+  );
+}
 
 async function openImap() {
   const { user, password } = inboxConfig();
@@ -94,7 +104,8 @@ export async function syncInbox({ maxNew = 40 } = {}) {
         subject: mail.headers["subject"] || "(no subject)",
         date: (Number.isNaN(date.getTime()) ? new Date() : date).toISOString(),
         text: stripQuoted(mail.text) || mail.text,
-        status: AUTOMATED.test(`${from.email} ${mail.headers["from"] ?? ""}`) || from.email === user.toLowerCase() ? "auto" : "new",
+        status:
+          AUTOMATED.test(`${from.email} ${mail.headers["from"] ?? ""}`) || isBulk(mail.headers) || from.email === user.toLowerCase() ? "auto" : "new",
       };
       await prisma.rawRecord.create({
         data: { id: randomUUID(), source: SOURCE, externalId: `${uidValidity}:${uid}`, payload: message as unknown as Prisma.InputJsonValue },
@@ -163,7 +174,7 @@ export async function draftPending(max = 6) {
 
 // ─── Reading ───
 
-export async function listInbox(view: "open" | "replied" | "done" | "auto" | "all" = "open") {
+export async function listInbox(view: "open" | "replied" | "done" | "auto" | "skip" | "all" = "open") {
   const rows = await prisma.$queryRaw<Row[]>`
     select id, "externalId", payload from "RawRecord" where source = ${SOURCE}
     order by (payload->>'date') desc limit 300`;
@@ -183,6 +194,16 @@ export async function getInboxMessage(id: string) {
 
 async function save(id: string, payload: InboxMessage) {
   await prisma.rawRecord.update({ where: { id }, data: { payload: payload as unknown as Prisma.InputJsonValue } });
+}
+
+export async function openFromSender(email: string) {
+  return (await listInbox("open")).filter((r) => r.payload.fromEmail === email);
+}
+
+export async function setStatusForSender(email: string, status: InboxStatus) {
+  const rows = await openFromSender(email);
+  for (const row of rows) await save(row.id, { ...row.payload, status });
+  return rows.length;
 }
 
 export async function setStatus(id: string, status: InboxStatus) {
@@ -354,7 +375,8 @@ export async function draftReply(id: string) {
     draft,
     draftedAt: new Date().toISOString(),
     draftError: null,
-    status: m.status === "new" ? "drafted" : m.status,
+    // Nothing to answer (promo, thank-you, …): off the To answer list, into "No reply needed".
+    status: m.status === "new" || m.status === "drafted" || m.status === "skip" ? (parsed?.noReply ? "skip" : "drafted") : m.status,
   });
   return draft;
 }
@@ -383,6 +405,10 @@ export async function sendReply(id: string, text: string) {
     references: m.references,
   });
   await save(id, { ...m, reply: text.trim(), repliedAt: new Date().toISOString(), status: "replied" });
+  // One reply covers this person's other open emails too.
+  for (const other of await openFromSender(m.fromEmail)) {
+    if (other.id !== id) await save(other.id, { ...other.payload, status: "replied", reply: `(covered by your reply to "${m.subject}")`, repliedAt: new Date().toISOString() });
+  }
 
   // Keep a copy in the mailbox's Sent folder so the thread looks normal in Mail too.
   try {

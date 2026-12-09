@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { dismissSenderAction } from "@/app/actions/inbox";
 import { inboxConfig, listInbox } from "@/lib/inbox";
 import { dateTime } from "@/lib/format";
 import InboxRefresh from "./InboxRefresh";
@@ -8,13 +9,14 @@ export const maxDuration = 300;
 
 const VIEWS = [
   { key: "open", label: "To answer" },
+  { key: "skip", label: "No reply needed" },
   { key: "replied", label: "Replied" },
   { key: "done", label: "Done" },
   { key: "auto", label: "Automated" },
 ] as const;
 
-export default async function InboxPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
-  const { view: requested } = await searchParams;
+export default async function InboxPage({ searchParams }: { searchParams: Promise<{ view?: string; msg?: string }> }) {
+  const { view: requested, msg } = await searchParams;
   const view = VIEWS.find((v) => v.key === requested)?.key ?? "open";
   const config = inboxConfig();
 
@@ -36,6 +38,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   }
 
   const rows = await listInbox(view);
+  // One row per person: their newest email, with a count of the others.
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) groups.set(r.payload.fromEmail, [...(groups.get(r.payload.fromEmail) ?? []), r]);
+  const people = [...groups.values()];
+  const here = view === "open" ? "/inbox" : `/inbox?view=${view}`;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -43,13 +50,15 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         <div>
           <h1 className="text-2xl font-bold">Inbox</h1>
           <p className="mt-1 text-sm text-zinc-400">
-            {config.user} · last 3 weeks · replies are drafted for you{config.aiKey ? "" : " once ANTHROPIC_API_KEY is added"} and only sent when you press Send.
+            {config.user} · last 3 weeks · drafts are in English and only sent when you press Send. Emails you answered from another device move to Replied.
           </p>
         </div>
         <InboxRefresh />
       </header>
 
-      <nav className="flex gap-2">
+      {msg && <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{msg}</div>}
+
+      <nav className="flex flex-wrap gap-2">
         {VIEWS.map((v) => (
           <Link
             key={v.key}
@@ -62,24 +71,43 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       </nav>
 
       <div className="divide-y divide-[#222] overflow-hidden rounded-xl border border-[#222] bg-[#111]">
-        {rows.length === 0 && <div className="px-4 py-8 text-center text-sm text-zinc-500">Nothing here.</div>}
-        {rows.map((r) => (
-          <Link key={r.id} href={`/inbox/${r.id}`} className="block px-4 py-3 hover:bg-white/[0.03]">
-            <div className="flex items-baseline justify-between gap-3">
-              <div className="truncate text-sm font-medium">
-                {r.payload.fromName ?? r.payload.fromEmail}
-                {r.payload.language && !/^english$/i.test(r.payload.language) ? (
-                  <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">{r.payload.language}</span>
-                ) : null}
-                {r.payload.status === "drafted" && r.payload.draft ? <span className="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">draft ready</span> : null}
-                {r.payload.status === "new" && config.aiKey ? <span className="ml-2 rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-500">drafting…</span> : null}
-              </div>
-              <div className="shrink-0 text-xs text-zinc-500">{dateTime(r.payload.date)}</div>
+        {people.length === 0 && <div className="px-4 py-8 text-center text-sm text-zinc-500">Nothing here.</div>}
+        {people.map((list) => {
+          const r = list[0];
+          const p = r.payload;
+          return (
+            <div key={p.fromEmail} className="flex items-start gap-3 px-4 py-3 hover:bg-white/[0.03]">
+              <Link href={`/inbox/${r.id}`} className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="truncate text-sm font-medium">
+                    {p.fromName ?? p.fromEmail}
+                    {list.length > 1 && <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">{list.length} emails</span>}
+                    {p.language && !/^english$/i.test(p.language) ? (
+                      <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">{p.language}</span>
+                    ) : null}
+                    {p.status === "drafted" && p.draft ? <span className="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">draft ready</span> : null}
+                    {p.status === "new" && config.aiKey ? <span className="ml-2 rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-500">drafting…</span> : null}
+                  </div>
+                  <div className="shrink-0 text-xs text-zinc-500">{dateTime(p.date)}</div>
+                </div>
+                <div className="truncate text-sm text-zinc-300">{p.subject}</div>
+                <div className="truncate text-xs text-zinc-500">{(p.translation ?? p.text).slice(0, 160)}</div>
+              </Link>
+              {(view === "open" || view === "skip") && (
+                <form action={dismissSenderAction} className="shrink-0 pt-0.5">
+                  <input type="hidden" name="email" value={p.fromEmail} />
+                  <input type="hidden" name="back" value={here} />
+                  <button
+                    title={list.length > 1 ? `Mark all ${list.length} as done` : "Mark as done"}
+                    className="rounded-md border border-[#333] px-2 py-1 text-xs text-zinc-400 hover:border-white/40 hover:text-white"
+                  >
+                    Done
+                  </button>
+                </form>
+              )}
             </div>
-            <div className="truncate text-sm text-zinc-300">{r.payload.subject}</div>
-            <div className="truncate text-xs text-zinc-500">{(r.payload.translation ?? r.payload.text).slice(0, 160)}</div>
-          </Link>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

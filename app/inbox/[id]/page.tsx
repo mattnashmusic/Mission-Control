@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { markDoneAction, redraftAction, replacementAction, saveDraftAction, sendReplyAction } from "@/app/actions/inbox";
+import { dismissSenderAction, markDoneAction, redraftAction, replacementAction, saveDraftAction, sendReplyAction } from "@/app/actions/inbox";
 import SubmitButton from "../SubmitButton";
 import { dateTime, eur2 } from "@/lib/format";
-import { describeShipping, getInboxMessage, inboxConfig, senderContext } from "@/lib/inbox";
+import { describeShipping, getInboxMessage, inboxConfig, openFromSender, senderContext } from "@/lib/inbox";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -16,7 +16,8 @@ export default async function InboxMessagePage({ params, searchParams }: { param
   const row = await getInboxMessage(id);
   if (!row) notFound();
   const m = row.payload;
-  const ctx = await senderContext(m.fromEmail);
+  const [ctx, open] = await Promise.all([senderContext(m.fromEmail), openFromSender(m.fromEmail)]);
+  const others = open.filter((r) => r.id !== id);
   const { aiKey } = inboxConfig();
 
   return (
@@ -92,6 +93,29 @@ export default async function InboxMessagePage({ params, searchParams }: { param
       </div>
 
       <aside className="space-y-4 text-sm">
+        {others.length > 0 && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="text-xs uppercase tracking-[0.12em] text-amber-300">
+              {others.length} more open email{others.length === 1 ? "" : "s"} from this person
+            </div>
+            <ul className="mt-2 space-y-1 text-xs">
+              {others.map((o) => (
+                <li key={o.id}>
+                  <Link href={`/inbox/${o.id}`} className="hover:underline">{o.payload.subject}</Link>
+                  <span className="text-zinc-500"> · {dateTime(o.payload.date)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-zinc-500">Sending a reply here marks these as replied too.</p>
+            <form action={dismissSenderAction} className="mt-2">
+              <input type="hidden" name="email" value={m.fromEmail} />
+              <input type="hidden" name="back" value="/inbox" />
+              <button className="rounded-md border border-[#333] px-2 py-1 text-xs text-zinc-300 hover:text-white">
+                Mark all {open.length} from {m.fromName ?? m.fromEmail} done
+              </button>
+            </form>
+          </div>
+        )}
         <div className="rounded-xl border border-[#222] bg-[#111] p-4">
           <div className="text-xs uppercase tracking-[0.12em] text-zinc-500">Who is this</div>
           {ctx.fan ? (
