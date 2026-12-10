@@ -105,7 +105,10 @@ export async function replacementAction(formData: FormData) {
     const r = await createReplacementOrder(orderId, reason, picks);
     message = `Replacement ${r.name} created for ${r.original} (${r.items}) — it's in Shopify as a free order and will show in the fulfilment app's queue.`;
   } catch (error) {
-    message = `⚠ ${error instanceof Error ? error.message : "Couldn't create the replacement"}`;
+    const text = error instanceof Error ? error.message : "Couldn't create the replacement";
+    message = /access denied|required access|scope/i.test(text)
+      ? "⚠ Shopify said no: the Mission Control app in Shopify needs the draft orders permission (write_draft_orders). Add it to the app's access scopes in Shopify, then try again."
+      : `⚠ ${text}`;
   }
   await back(id, message);
 }
