@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { Imap } from "@/lib/mail/imap";
 import { parseAddress, parseMail, stripQuoted } from "@/lib/mail/mime";
 import { sendMail } from "@/lib/mail/smtp";
-import { liveOrders, type LiveOrder } from "@/lib/shopify-admin";
+import { liveOrders, type LiveOrder, type ReplacementRecord } from "@/lib/shopify-admin";
 
 // Inbox for m@mattnash.com (IONOS). Messages are copied into RawRecord
 // (source "inbox-message"). Replies are drafted in English with the whole
@@ -279,13 +279,27 @@ export async function senderContext(email: string) {
   } catch (error) {
     console.warn("Live Shopify status failed:", error);
   }
-  const replacements = merchRows.length
-    ? await prisma.rawRecord.findMany({ where: { source: "replacement-order", externalId: { in: merchRows.map((o) => o.id) } } })
+  // Replacements are keyed by the new order's id with the original in payload.originalId
+  // (older records were keyed by the original's id; both are matched).
+  const ids = merchRows.map((o) => o.id);
+  const replacementRows = ids.length
+    ? await prisma.$queryRaw<Array<{ externalId: string; payload: Partial<ReplacementRecord> }>>`
+        select "externalId", payload from "RawRecord" where source = 'replacement-order'
+        and (payload->>'originalId' = any(${ids}) or "externalId" = any(${ids}))
+        order by payload->>'at'`
+    : [];
+  const lineRows = ids.length
+    ? await prisma.$queryRaw<Array<{ id: string; orderId: string; title: string; quantity: number; productType: string | null }>>`
+        select id, "shopifyOrderId" as "orderId", title, quantity, "productType" from "ShopifyOrderLineItem"
+        where "shopifyOrderId" = any(${ids}) and coalesce(sku, '') not ilike 'TIX-%' and coalesce("requiresShipping", true)
+        order by title`
     : [];
   const merch = merchRows.map((o) => {
     const l = live.find((x) => x.id === o.id);
-    const r = replacements.find((x) => x.externalId === o.id)?.payload as { name?: string; id?: string } | undefined;
-    return { ...o, live: l ?? null, replacement: r ?? null };
+    const replacements = replacementRows
+      .filter((r) => (r.payload.originalId ?? r.externalId) === o.id)
+      .map((r) => ({ name: r.payload.name ?? "order", id: r.payload.id ?? null, items: r.payload.items ?? null }));
+    return { ...o, live: l ?? null, replacements, lineItems: lineRows.filter((li) => li.orderId === o.id) };
   });
   const tickets = await prisma.$queryRaw<Array<{ orderId: string; ref: string; city: string; count: number; emailedAt: Date | null }>>`
     select o.shopify_order_id::text as "orderId", o.order_name as ref, string_agg(distinct e.city, ', ') as city,
@@ -331,7 +345,7 @@ export async function draftReply(id: string) {
     ...ctx.merch.map(
       (o) =>
         `Merch order ${o.name} placed ${o.at.toISOString().slice(0, 10)}: ${o.items}, €${o.total.toFixed(2)}. Live Shopify status: ${describeShipping(o)}.` +
-        (o.replacement ? ` A free replacement (${o.replacement.name}) has already been created.` : "")
+        o.replacements.map((r) => ` A free replacement ${r.name} has already been created${r.items ? ` (resending ${r.items})` : ""}.`).join("")
     ),
     ...ctx.tickets.map((t) => `Ticket order ${t.ref}: ${t.count} ticket(s) for ${t.city}, ticket email ${t.emailedAt ? `sent ${t.emailedAt.toISOString().slice(0, 10)}` : "NOT sent yet"}.`),
   ].join("\n");

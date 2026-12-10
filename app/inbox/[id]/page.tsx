@@ -169,22 +169,48 @@ export default async function InboxMessagePage({ params, searchParams }: { param
                         </>
                       )}
                     </div>
-                    {o.replacement ? (
-                      <div className="text-emerald-300">Replacement {o.replacement.name} created</div>
-                    ) : shipped ? (
+                    {o.replacements.map((r) => (
+                      <div key={r.id ?? r.name} className="text-emerald-300">
+                        Replacement{" "}
+                        {r.id ? (
+                          <a href={`https://admin.shopify.com/store/ypfvvv-es/orders/${r.id}`} target="_blank" rel="noreferrer" className="underline">{r.name} ↗</a>
+                        ) : r.name}{" "}
+                        created{r.items ? ` · ${r.items}` : ""}
+                      </div>
+                    ))}
+                    {shipped && o.lineItems.length > 0 && (
                       <details>
-                        <summary className="cursor-pointer text-zinc-400 hover:text-white">Send a replacement…</summary>
+                        <summary className="cursor-pointer text-zinc-400 hover:text-white">
+                          {o.replacements.length ? "Send another replacement…" : "Send a replacement…"}
+                        </summary>
                         <form className="mt-2 space-y-2">
                           <input type="hidden" name="id" value={id} />
                           <input type="hidden" name="orderId" value={o.id} />
-                          <input name="reason" placeholder="Reason (e.g. lost in the post)" className="w-full rounded-md border border-[#333] bg-[#0b0b0b] px-2 py-1 text-xs outline-none focus:border-white/40" />
+                          <div className="space-y-1">
+                            {o.lineItems.map((li) => (
+                              <label key={li.id} className="flex items-center gap-2 text-zinc-200">
+                                <input type="checkbox" name="item" value={li.id} className="accent-white" />
+                                <span className="flex-1">{li.title}</span>
+                                {li.quantity > 1 ? (
+                                  <select name={`qty_${li.id}`} defaultValue={li.quantity} className="rounded border border-[#333] bg-[#0b0b0b] px-1 text-xs">
+                                    {Array.from({ length: li.quantity }, (_, n) => n + 1).map((n) => (
+                                      <option key={n} value={n}>{n}×</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="text-zinc-500">1×</span>
+                                )}
+                              </label>
+                            ))}
+                          </div>
+                          <input name="reason" placeholder="Reason (e.g. lost in the post, damaged CD)" className="w-full rounded-md border border-[#333] bg-[#0b0b0b] px-2 py-1 text-xs outline-none focus:border-white/40" />
                           <SubmitButton action={replacementAction} busy="Creating…" className="rounded-md border border-[#333] px-2 py-1 text-xs text-zinc-200 hover:text-white">
                             Create free replacement order
                           </SubmitButton>
-                          <p className="text-[11px] text-zinc-500">Same items and address at €0, tagged “replacement”, no receipt emailed. It joins the PostNL queue like any new order.</p>
+                          <p className="text-[11px] text-zinc-500">Only the ticked items, same address, at €0, tagged “replacement”, no receipt emailed. It shows up in the fulfilment app’s queue like any new order.</p>
                         </form>
                       </details>
-                    ) : null}
+                    )}
                   </li>
                 );
               })}
