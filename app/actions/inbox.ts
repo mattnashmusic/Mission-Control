@@ -95,10 +95,15 @@ export async function replacementAction(formData: FormData) {
   const id = String(formData.get("id"));
   const orderId = String(formData.get("orderId"));
   const reason = String(formData.get("reason") ?? "").trim() || "parcel lost in the post";
+  // Ticked items: "item" = line item id, "qty_<id>" = how many to resend (defaults to 1).
+  const picks: Record<string, number> = {};
+  for (const lineId of formData.getAll("item").map(String)) {
+    picks[lineId] = Math.max(1, Number(formData.get(`qty_${lineId}`) ?? 1) || 1);
+  }
   let message: string;
   try {
-    const r = await createReplacementOrder(orderId, reason);
-    message = `Replacement ${r.name} created for ${r.original} — it's in Shopify as a free order and will go out with the next PostNL batch.`;
+    const r = await createReplacementOrder(orderId, reason, picks);
+    message = `Replacement ${r.name} created for ${r.original} (${r.items}) — it's in Shopify as a free order and will show in the fulfilment app's queue.`;
   } catch (error) {
     message = `⚠ ${error instanceof Error ? error.message : "Couldn't create the replacement"}`;
   }
