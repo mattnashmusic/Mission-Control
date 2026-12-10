@@ -85,39 +85,48 @@ export async function createReplacementOrder(orderId: string, reason: string, pi
     .filter((li) => li.quantity > 0);
   if (items.length === 0) throw new Error("None of the ticked items can be resent (nothing physical selected).");
 
-  const zero = { shopMoney: { amount: "0.00", currencyCode: "EUR" } };
+  // Shopify only allows orderCreate for apps with offline tokens; Mission Control uses
+  // client-credentials tokens, so the replacement is made as a draft order at €0 and
+  // completed straight away (needs the write_draft_orders scope). The completed order
+  // is a normal paid order, tagged "replacement", and joins the PostNL queue. Draft
+  // orders never email the customer unless an invoice is sent, which this doesn't do.
   const a = order.shippingAddress;
   const summary = items.map((li) => `${li.quantity}× ${li.title}`).join(", ");
-  const result = await gql<{ orderCreate: { order: { id: string; name: string } | null; userErrors: Array<{ field: string[] | null; message: string }> } }>(
-    `mutation($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
-      orderCreate(order: $order, options: $options) { order { id name } userErrors { field message } }
+  const draft = await gql<{ draftOrderCreate: { draftOrder: { id: string } | null; userErrors: Array<{ field: string[] | null; message: string }> } }>(
+    `mutation($input: DraftOrderInput!) {
+      draftOrderCreate(input: $input) { draftOrder { id } userErrors { field message } }
     }`,
     {
-      order: {
+      input: {
         email: order.email,
-        ...(order.customer ? { customer: { toAssociate: { id: order.customer.id } } } : {}),
-        currency: "EUR",
-        financialStatus: "PAID",
-        lineItems: items.map((li) => ({
-          ...(li.variant ? { variantId: li.variant.id } : { title: li.title }),
-          quantity: li.quantity,
-          priceSet: zero,
-          requiresShipping: true,
-        })),
+        ...(order.customer ? { purchasingEntity: { customerId: order.customer.id } } : {}),
+        lineItems: items.map((li) =>
+          li.variant
+            ? { variantId: li.variant.id, quantity: li.quantity, appliedDiscount: { valueType: "PERCENTAGE", value: 100, title: "Replacement" } }
+            : { title: li.title, quantity: li.quantity, originalUnitPrice: "0.00", requiresShipping: true }
+        ),
         shippingAddress: {
           firstName: a.firstName, lastName: a.lastName, address1: a.address1, address2: a.address2, city: a.city,
           zip: a.zip, countryCode: a.countryCodeV2, provinceCode: a.provinceCode, phone: a.phone, company: a.company,
         },
-        shippingLines: [{ title: "Replacement shipment", priceSet: zero }],
+        shippingLine: { title: "Replacement shipment", price: "0.00" },
         tags: ["replacement", "mission-control"],
         note: `Replacement for ${order.name} — ${reason || "parcel lost"}. Resending: ${summary}. Created in Mission Control.`,
       },
-      options: { sendReceipt: false, inventoryBehaviour: "DECREMENT_OBEYING_POLICY" },
     }
   );
-  const errors = result.orderCreate.userErrors;
-  if (errors.length) throw new Error(errors.map((e) => e.message).join("; "));
-  const created = result.orderCreate.order!;
+  const draftErrors = draft.draftOrderCreate.userErrors;
+  if (draftErrors.length || !draft.draftOrderCreate.draftOrder) throw new Error(draftErrors.map((e) => e.message).join("; ") || "Couldn't create the draft order.");
+
+  const done = await gql<{ draftOrderComplete: { draftOrder: { order: { id: string; name: string } | null } | null; userErrors: Array<{ field: string[] | null; message: string }> } }>(
+    `mutation($id: ID!) {
+      draftOrderComplete(id: $id) { draftOrder { order { id name } } userErrors { field message } }
+    }`,
+    { id: draft.draftOrderCreate.draftOrder.id }
+  );
+  const errors = done.draftOrderComplete.userErrors;
+  const created = done.draftOrderComplete.draftOrder?.order;
+  if (errors.length || !created) throw new Error(errors.map((e) => e.message).join("; ") || "Draft order created but couldn't be completed — check Drafts in Shopify.");
   const newId = created.id.split("/").pop()!;
   const record: ReplacementRecord = { originalId: orderId, original: order.name, name: created.name, id: newId, items: summary, reason, at: new Date().toISOString() };
   // Keyed by the NEW order's id, so one original can have several replacements.
