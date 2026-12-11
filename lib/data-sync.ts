@@ -596,6 +596,34 @@ async function importMailerLiteFans(): Promise<SyncResult> {
   return { subscribers: rows.length, fansTouched: fans, newSubscribeEvents: activities };
 }
 
+// ─── Venue-ticketed shows (Effenaar, Luxor) ───
+// The scraping lives in the Supabase Edge Function `venue-ticket-sync`, which also
+// runs every 30 minutes on a Supabase cron job. Calling it here makes opening a page /
+// pressing Refresh pull the venue counts live. Uses the project's public anon key
+// (same one the cron job uses); the function only re-syncs, it returns no private data.
+const VENUE_SYNC_URL =
+  process.env.VENUE_SYNC_URL ?? "https://oalcvgopbghaamckvyox.supabase.co/functions/v1/venue-ticket-sync";
+const VENUE_SYNC_KEY =
+  process.env.VENUE_SYNC_KEY ??
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9hbGN2Z29wYmdoYWFtY2t2eW94Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQwMTk0NTMsImV4cCI6MjA4OTU5NTQ1M30.pTsZWdDnMtVr-2-9QtOeuqmAVb1Uc-TP_sJ4AKJkpGM";
+
+async function refreshVenueTickets(): Promise<SyncResult> {
+  const response = await fetch(VENUE_SYNC_URL, {
+    method: "POST",
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${VENUE_SYNC_KEY}`, "Content-Type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(45_000),
+  });
+  const json = (await response.json().catch(() => null)) as
+    | { ok: boolean; results: Array<{ system: string; ok: boolean; totalSold?: number; error?: string }> }
+    | null;
+  if (!json) throw new Error(`venue sync returned ${response.status}`);
+  const failed = json.results.filter((r) => !r.ok);
+  if (failed.length) throw new Error(failed.map((r) => `${r.system}: ${r.error}`).join("; "));
+  return { shows: json.results.map((r) => ({ system: r.system, sold: r.totalSold })) };
+}
+
 // ─── Entry points ───
 
 export async function refreshAll({ force = false }: { force?: boolean } = {}) {
@@ -612,6 +640,7 @@ export async function refreshAll({ force = false }: { force?: boolean } = {}) {
     runSync("core-refresh", STALE_AFTER_MS, force, refreshCore),
     runSync("manual-sales", STALE_AFTER_MS, force, refreshManualSales),
     runSync("meta-adsets", STALE_AFTER_MS, force, refreshMetaAdSets),
+    runSync("venue-tickets", STALE_AFTER_MS, force, refreshVenueTickets),
     // Part 1 is over: pull Eventbrite once and never again (unless forced from the nightly job).
     runSync("eventbrite-freeze", Number.POSITIVE_INFINITY, false, freezeEventbrite),
   ]);
