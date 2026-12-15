@@ -21,6 +21,8 @@ export type TourSummary = {
   endDate: string;
   plannedAdBudget: number | null;
   blendedCptTarget: number | null;
+  // First day of the tour's on-sale (tickets) campaign: its start date, else its first day of spend.
+  onSaleStart: string | null;
 };
 
 export type ShowRow = {
@@ -44,6 +46,10 @@ export type ShowRow = {
   prev7: number;
   adSpend: number;
   adSpend7: number;
+  // On-sale (tickets) campaign only, and the tickets sold since it started.
+  onSaleSpend: number;
+  onSaleSpend7: number;
+  soldSinceOnSale: number;
   checkedIn: number;
   forecast: number | null;
   outlook: OutlookStatus;
@@ -56,8 +62,12 @@ export async function listTours(): Promise<TourSummary[]> {
   const rows = await prisma.$queryRaw<TourSummary[]>`
     select id, slug, name, status,
            to_char("startDate", 'YYYY-MM-DD') as "startDate", to_char("endDate", 'YYYY-MM-DD') as "endDate",
-           "plannedAdBudget", "blendedCptTarget"
-    from "Tour" order by "startDate" desc`;
+           "plannedAdBudget", "blendedCptTarget",
+           (select to_char(min(coalesce(c."startDate"::date,
+                     (select min(md.date) from "MetaAdSetDaily" md join "CampaignAdSet" a on a."adSetId" = md."adSetId"
+                      where a."campaignId" = c.id and md.spend > 0))), 'YYYY-MM-DD')
+            from "Campaign" c where c."tourId" = t.id and c.type = 'tickets') as "onSaleStart"
+    from "Tour" t order by "startDate" desc`;
   return rows;
 }
 
@@ -74,15 +84,18 @@ export async function defaultTourSlug() {
 }
 
 // Ad sets that belong to a tour (through its campaigns), optionally for one show.
-const tourAdSets = (tourId: string, showId?: string) => Prisma.sql`
+// onSaleOnly keeps just the on-sale (tickets) campaign, leaving out registrations and other sign-up spend.
+const tourAdSets = (tourId: string, showId?: string, onSaleOnly = false) => Prisma.sql`
   select distinct a."adSetId" from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
-  where c."tourId" = ${tourId} ${showId ? Prisma.sql`and a."showId" = ${showId}` : Prisma.empty}`;
+  where c."tourId" = ${tourId} ${showId ? Prisma.sql`and a."showId" = ${showId}` : Prisma.empty}
+  ${onSaleOnly ? Prisma.sql`and c.type = 'tickets'` : Prisma.empty}`;
 
 export async function getTourShows(tour: TourSummary): Promise<ShowRow[]> {
   const today = amsterdamToday();
   const weekAgo = addDays(today, -7);
   const twoWeeksAgo = addDays(today, -14);
 
+  const onSaleStart = tour.onSaleStart;
   const rows = await prisma.$queryRaw<Omit<ShowRow, "forecast" | "outlook" | "daysToShow">[]>`
     select ts.id, ts.slug, to_char(ts.date, 'YYYY-MM-DD') as date, ts.city, ts.country, ts.venue, ts.capacity,
            ts."ticketPrice", ts.ticketing, ts."ticketingEventId", ts."bridgePageSlug",
@@ -90,16 +103,25 @@ export async function getTourShows(tour: TourSummary): Promise<ShowRow[]> {
            coalesce(s.sold, 0)::int as sold, coalesce(s.revenue, 0)::float as revenue,
            coalesce(s.last7, 0)::int as last7, coalesce(s.prev7, 0)::int as prev7,
            coalesce(m.spend, 0)::float as "adSpend", coalesce(m.spend7, 0)::float as "adSpend7",
+           coalesce(m.os, 0)::float as "onSaleSpend", coalesce(m.os7, 0)::float as "onSaleSpend7",
+           coalesce(s.since, 0)::int as "soldSinceOnSale",
            (coalesce(own.checked_in, 0) + coalesce(eb.checked_in, 0))::int as "checkedIn"
     from "TourShow" ts
     left join lateral (
       select sum(d.tickets) as sold, sum(d.revenue) as revenue,
              sum(d.tickets) filter (where d.date > ${weekAgo}::date) as last7,
-             sum(d.tickets) filter (where d.date > ${twoWeeksAgo}::date and d.date <= ${weekAgo}::date) as prev7
+             sum(d.tickets) filter (where d.date > ${twoWeeksAgo}::date and d.date <= ${weekAgo}::date) as prev7,
+             sum(d.tickets) filter (where d.date >= ${onSaleStart}::date) as since
       from "ShowDailySales" d where d."showId" = ts.id
     ) s on true
     left join lateral (
-      select sum(md.spend) as spend, sum(md.spend) filter (where md.date > ${weekAgo}::date) as spend7
+      select sum(md.spend) as spend, sum(md.spend) filter (where md.date > ${weekAgo}::date) as spend7,
+             sum(md.spend) filter (where md."adSetId" in (
+               select a."adSetId" from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
+               where c."tourId" = ts."tourId" and a."showId" = ts.id and c.type = 'tickets')) as os,
+             sum(md.spend) filter (where md.date > ${weekAgo}::date and md."adSetId" in (
+               select a."adSetId" from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
+               where c."tourId" = ts."tourId" and a."showId" = ts.id and c.type = 'tickets')) as os7
       from "MetaAdSetDaily" md
       where md."adSetId" in (
         select a."adSetId" from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
@@ -144,7 +166,7 @@ export async function getTourShows(tour: TourSummary): Promise<ShowRow[]> {
   });
 }
 
-// Tickets and ad spend per day across the whole tour (or one show).
+// Tickets and on-sale ad spend per day across the whole tour (or one show).
 export async function getDaily(tour: TourSummary, showId?: string): Promise<DailyPoint[]> {
   const sales = await prisma.$queryRaw<Array<{ date: string; tickets: number; revenue: number }>>`
     select to_char(d.date, 'YYYY-MM-DD') as date, sum(d.tickets)::int as tickets, sum(d.revenue)::float as revenue
@@ -153,7 +175,7 @@ export async function getDaily(tour: TourSummary, showId?: string): Promise<Dail
     group by 1`;
   const spend = await prisma.$queryRaw<Array<{ date: string; spend: number }>>`
     select to_char(md.date, 'YYYY-MM-DD') as date, sum(md.spend)::float as spend
-    from "MetaAdSetDaily" md where md."adSetId" in (${tourAdSets(tour.id, showId)})
+    from "MetaAdSetDaily" md where md."adSetId" in (${tourAdSets(tour.id, showId, true)})
     group by 1`;
 
   const byDate = new Map<string, DailyPoint>();
@@ -177,6 +199,42 @@ export async function getDaily(tour: TourSummary, showId?: string): Promise<Dail
   return out;
 }
 
+// Tickets and on-sale ad spend per day for every show of a tour, from `from` up to today
+// (or the tour's last day), with every day filled in. Used by the expandable rows on the overview.
+export async function getDailyByShow(tour: TourSummary, from: string): Promise<Record<string, DailyPoint[]>> {
+  const sales = await prisma.$queryRaw<Array<{ showId: string; date: string; tickets: number; revenue: number }>>`
+    select d."showId", to_char(d.date, 'YYYY-MM-DD') as date, sum(d.tickets)::int as tickets, sum(d.revenue)::float as revenue
+    from "ShowDailySales" d join "TourShow" ts on ts.id = d."showId"
+    where ts."tourId" = ${tour.id} and d.date >= ${from}::date
+    group by 1, 2`;
+  const spend = await prisma.$queryRaw<Array<{ showId: string; date: string; spend: number }>>`
+    select a."showId", to_char(md.date, 'YYYY-MM-DD') as date, sum(md.spend)::float as spend
+    from (select distinct a."adSetId", a."showId" from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
+          where c."tourId" = ${tour.id} and c.type = 'tickets' and a."showId" is not null) a
+    join "MetaAdSetDaily" md on md."adSetId" = a."adSetId"
+    where md.date >= ${from}::date
+    group by 1, 2`;
+
+  const today = amsterdamToday();
+  const end = today < tour.endDate ? today : tour.endDate;
+  const out: Record<string, DailyPoint[]> = {};
+  const showIds = new Set([...sales.map((r) => r.showId), ...spend.map((r) => r.showId)]);
+  for (const showId of showIds) {
+    const byDate = new Map<string, DailyPoint>();
+    for (let d = from; d <= end; d = addDays(d, 1)) byDate.set(d, { date: d, tickets: 0, revenue: 0, spend: 0 });
+    sales.filter((r) => r.showId === showId).forEach((r) => {
+      const point = byDate.get(r.date);
+      if (point) Object.assign(point, { tickets: r.tickets, revenue: r.revenue });
+    });
+    spend.filter((r) => r.showId === showId).forEach((r) => {
+      const point = byDate.get(r.date);
+      if (point) point.spend = r.spend;
+    });
+    out[showId] = [...byDate.values()];
+  }
+  return out;
+}
+
 export type TourTotals = ReturnType<typeof totals>;
 export function totals(shows: ShowRow[], allSpend: number) {
   const capacity = shows.reduce((sum, s) => sum + (s.capacity ?? 0), 0);
@@ -184,19 +242,32 @@ export function totals(shows: ShowRow[], allSpend: number) {
   const revenue = shows.reduce((sum, s) => sum + s.revenue, 0);
   const last7 = shows.reduce((sum, s) => sum + s.last7, 0);
   const prev7 = shows.reduce((sum, s) => sum + s.prev7, 0);
+  const onSaleSpend = shows.reduce((sum, s) => sum + s.onSaleSpend, 0);
+  const soldSinceOnSale = shows.reduce((sum, s) => sum + s.soldSinceOnSale, 0);
   const forecast = shows.some((s) => s.forecast !== null)
     ? shows.reduce((sum, s) => sum + (s.forecast ?? s.sold), 0)
     : null;
-  return { capacity, sold, revenue, last7, prev7, adSpend: allSpend, forecast, cpt: sold > 0 ? allSpend / sold : null };
+  return {
+    capacity, sold, revenue, last7, prev7, adSpend: allSpend, forecast,
+    onSaleSpend, soldSinceOnSale,
+    // Cost per ticket = on-sale spend ÷ tickets sold since the on-sale campaign started (presale tickets left out).
+    cpt: soldSinceOnSale > 0 ? onSaleSpend / soldSinceOnSale : null,
+  };
 }
 
 export async function getTourAdSpend(tour: TourSummary) {
-  const [row] = await prisma.$queryRaw<Array<{ spend: number; spend7: number; budget: number }>>`
+  const weekAgo = addDays(amsterdamToday(), -7);
+  const [row] = await prisma.$queryRaw<
+    Array<{ spend: number; spend7: number; budget: number; onSaleSpend: number; onSaleSpend7: number; onSaleBudget: number }>
+  >`
     select coalesce(sum(md.spend), 0)::float as spend,
-           coalesce(sum(md.spend) filter (where md.date > ${addDays(amsterdamToday(), -7)}::date), 0)::float as spend7,
-           coalesce(sum(md."dailyBudget") filter (where md.date = ${amsterdamToday()}::date), 0)::float as budget
+           coalesce(sum(md.spend) filter (where md.date > ${weekAgo}::date), 0)::float as spend7,
+           coalesce(sum(md."dailyBudget") filter (where md.date = ${amsterdamToday()}::date), 0)::float as budget,
+           coalesce(sum(md.spend) filter (where md."adSetId" in (${tourAdSets(tour.id, undefined, true)})), 0)::float as "onSaleSpend",
+           coalesce(sum(md.spend) filter (where md.date > ${weekAgo}::date and md."adSetId" in (${tourAdSets(tour.id, undefined, true)})), 0)::float as "onSaleSpend7",
+           coalesce(sum(md."dailyBudget") filter (where md.date = ${amsterdamToday()}::date and md."adSetId" in (${tourAdSets(tour.id, undefined, true)})), 0)::float as "onSaleBudget"
     from "MetaAdSetDaily" md where md."adSetId" in (${tourAdSets(tour.id)})`;
-  return row ?? { spend: 0, spend7: 0, budget: 0 };
+  return row ?? { spend: 0, spend7: 0, budget: 0, onSaleSpend: 0, onSaleSpend7: 0, onSaleBudget: 0 };
 }
 
 // ─── Campaigns of a tour, with results per show ───
@@ -285,7 +356,7 @@ export async function getShowExtras(tour: TourSummary, show: ShowRow) {
            (max(md."dailyBudget") filter (where md.date = ${amsterdamToday()}::date))::float as budget
     from "CampaignAdSet" a join "Campaign" c on c.id = a."campaignId"
     left join "MetaAdSetDaily" md on md."adSetId" = a."adSetId"
-    where a."showId" = ${show.id} and c."tourId" = ${tour.id}
+    where a."showId" = ${show.id} and c."tourId" = ${tour.id} and c.type = 'tickets'
     group by a."adSetId" order by spend desc`;
 
   const pages = await prisma.$queryRaw<

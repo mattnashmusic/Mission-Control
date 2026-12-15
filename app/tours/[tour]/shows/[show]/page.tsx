@@ -46,7 +46,11 @@ export default async function ShowPage({ params }: { params: Promise<{ tour: str
           value={past ? n(show.checkedIn) : n(show.last7)}
           sub={past ? `${pct(show.sold ? show.checkedIn / show.sold : null)} of tickets scanned` : `week before: ${n(show.prev7)}`}
         />
-        <Stat label="Ad spend" value={eur(show.adSpend)} sub={`${show.sold > 0 ? eur2(show.adSpend / show.sold) : "—"} per ticket${budget > 0 ? ` · ${eur(budget)}/day now` : ""}`} />
+        <Stat
+          label="On-sale ad spend"
+          value={eur(show.onSaleSpend)}
+          sub={`${eur2(show.soldSinceOnSale > 0 ? show.onSaleSpend / show.soldSinceOnSale : null)} per ticket (${n(show.soldSinceOnSale)} sold since on-sale)${budget > 0 ? ` · ${eur(budget)}/day now` : ""}`}
+        />
         <Stat
           label={past ? "Break-even tickets" : "Forecast"}
           value={past ? n(breakEven) : show.forecast === null ? "—" : n(show.forecast)}
@@ -54,8 +58,8 @@ export default async function ShowPage({ params }: { params: Promise<{ tour: str
         />
       </section>
 
-      <Section title="Tickets and ad spend per day">
-        <DailyChart points={daily} />
+      <Section title="Tickets and on-sale ad spend per day">
+        <DailyChart points={daily} spendLabel="On-sale ad spend" />
       </Section>
 
       {extras.tiers.length > 0 && (
@@ -74,8 +78,8 @@ export default async function ShowPage({ params }: { params: Promise<{ tour: str
         </Section>
       )}
 
-      <Section title={`Ads · ${n(clicks)} link clicks`}>
-        <Table head={["Ad set", "Campaign", "Spend", "Last 7 days", "Budget now", "Link clicks", "Cost / click"]} empty={extras.adSets.length ? undefined : "No ad sets linked to this show yet."}>
+      <Section title={`On-sale ads · ${n(clicks)} link clicks`}>
+        <Table head={["Ad set", "Campaign", "Spend", "Last 7 days", "Budget now", "Link clicks", "Cost / click"]} empty={extras.adSets.length ? undefined : "No on-sale ad sets linked to this show yet."}>
           {extras.adSets.map((a) => (
             <tr key={a.adSetId}>
               <td className="max-w-[260px] truncate" title={a.adSetId}>{a.name ?? a.adSetId}</td>
