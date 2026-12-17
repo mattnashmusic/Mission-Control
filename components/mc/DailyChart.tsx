@@ -8,26 +8,37 @@ function weekStart(dateKey: string) {
   return d.toISOString().slice(0, 10);
 }
 
+// "23 Nov"
+const dayMonth = (dateKey: string) => showDate(dateKey).replace(/^\w+ /, "");
+
+function addDaysKey(dateKey: string, days: number) {
+  const d = new Date(`${dateKey}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 // Tickets per day as bars (with the count on top), ad spend per day as a line (own scale),
-// and a weekly total under each Monday–Sunday week. Server-rendered SVG.
+// and a box per Monday–Sunday week underneath: "Week 24 - 28 tickets" / "23 Nov - 29 Nov".
+// Weeks are numbered from the week of `weekOneFrom` (the on-sale start); earlier weeks are "Presale".
 export default function DailyChart({
   points,
   height = 200,
   barLabel = "Tickets",
   spendLabel = "Ad spend",
+  weekOneFrom,
 }: {
   points: DailyPoint[];
   height?: number;
   barLabel?: string;
   spendLabel?: string;
+  weekOneFrom?: string | null;
 }) {
   if (points.length === 0) {
     return <div className="rounded-xl border border-[#222] bg-[#111] px-4 py-10 text-center text-sm text-zinc-500">No sales or ad spend yet.</div>;
   }
   const W = 800;
-  const weekRow = 34;
-  const H = height + weekRow;
-  const pad = { top: 16, bottom: 22 + weekRow, left: 4, right: 4 };
+  const H = height;
+  const pad = { top: 16, bottom: 22, left: 4, right: 4 };
   const innerW = W - pad.left - pad.right;
   const innerH = H - pad.top - pad.bottom;
   const maxTickets = Math.max(1, ...points.map((p) => p.tickets));
@@ -55,7 +66,9 @@ export default function DailyChart({
       weeks.push({ start: key, first: i, last: i, tickets: p.tickets, spend: p.spend });
     }
   });
-  const weekTop = H - weekRow + 2;
+  const weekOne = weekOneFrom ? weekStart(weekOneFrom) : weeks[0]?.start;
+  const weekNumber = (start: string) =>
+    weekOne ? Math.round((Date.parse(`${start}T00:00:00Z`) - Date.parse(`${weekOne}T00:00:00Z`)) / (7 * 86400000)) + 1 : null;
 
   return (
     <div className="rounded-xl border border-[#222] bg-[#111] p-4">
@@ -86,23 +99,28 @@ export default function DailyChart({
           );
         })}
         <path d={line} fill="none" className="stroke-sky-400" strokeWidth={1.5} />
+      </svg>
+      <div className="mt-2 flex gap-1">
         {weeks.map((w) => {
-          const left = pad.left + w.first * step + 1;
-          const width = (w.last - w.first + 1) * step - 2;
+          const num = weekNumber(w.start);
+          const label = num !== null && num >= 1 ? `Week ${num}` : "Presale";
+          const range = `${dayMonth(w.start)} - ${dayMonth(addDaysKey(w.start, 6))}`;
+          const days = w.last - w.first + 1;
           return (
-            <g key={w.start}>
-              <rect x={left} y={weekTop} width={Math.max(0, width)} height={weekRow - 6} rx={4} className="fill-white/[0.04] stroke-[#2a2a2a]" strokeWidth={1}>
-                <title>{`Week of ${showDate(w.start)}: ${w.tickets} ${barLabel.toLowerCase()}, ${eur(w.spend)} ${spendLabel.toLowerCase()}`}</title>
-              </rect>
-              {width >= 40 && (
-                <text x={left + width / 2} y={weekTop + (weekRow - 6) / 2 + 4} textAnchor="middle" className="fill-emerald-300" fontSize={11} fontWeight={600}>
-                  {width >= 90 ? `${n(w.tickets)} ${barLabel.toLowerCase()}` : n(w.tickets)}
-                </text>
-              )}
-            </g>
+            <div
+              key={w.start}
+              className="min-w-0 overflow-hidden rounded-md border border-[#2a2a2a] bg-white/[0.03] px-1.5 py-1 text-center"
+              style={{ flex: `${days} ${days} 0%` }}
+              title={`${label} · ${range}: ${n(w.tickets)} ${barLabel.toLowerCase()}, ${eur(w.spend)} ${spendLabel.toLowerCase()}`}
+            >
+              <div className="truncate text-[11px] font-semibold text-emerald-300">
+                {label} - {n(w.tickets)} {barLabel.toLowerCase()}
+              </div>
+              <div className="truncate text-[10px] text-zinc-500">{range}</div>
+            </div>
           );
         })}
-      </svg>
+      </div>
     </div>
   );
 }

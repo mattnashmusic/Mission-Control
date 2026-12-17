@@ -7,11 +7,21 @@ const has = (type: string, extra: Prisma.Sql = Prisma.empty) =>
 const inCampaign = (slug: string) =>
   Prisma.sql`and a."campaignId" = (select id from "Campaign" where slug = ${slug})`;
 
+// A "ring leader" buys tickets for a group: 4 or more tickets in one order.
+export const RING_LEADER_MIN_TICKETS = 4;
+const isRingLeader = Prisma.sql`exists (select 1 from "FanActivity" a where a."fanId" = f.id and a.type = 'ticket_order'
+  and coalesce((a.meta->>'tickets')::int, 0) >= ${RING_LEADER_MIN_TICKETS})`;
+
 export const SEGMENTS: Record<string, { label: string; hint: string; where: Prisma.Sql }> = {
   all: { label: "Everyone", hint: "every fan Mission Control knows", where: Prisma.sql`true` },
   subscribed: { label: "On the email list", hint: "active MailerLite subscribers", where: has("subscribed") },
   ticket: { label: "Bought a ticket", hint: "any Eventbrite event or mattnash.com", where: has("ticket_order") },
   checkin: { label: "Came to a show", hint: "scanned at the door", where: has("check_in") },
+  ringleaders: {
+    label: "Ring leaders",
+    hint: `bought ${RING_LEADER_MIN_TICKETS}+ tickets in one order — they bring a group`,
+    where: isRingLeader,
+  },
   merch: { label: "Bought merch", hint: "CD, vinyl and other store orders", where: has("merch_order") },
   superfans: {
     label: "Tickets + merch",
@@ -54,6 +64,7 @@ export type FanListRow = {
   lastSeenAt: Date;
   tickets: number;
   checkIns: number;
+  biggestOrder: number;
   merch: number;
   signups: number;
 };
@@ -66,7 +77,9 @@ export async function listFans(filters: FanFilters, limit = 100, offset = 0) {
     prisma.$queryRaw<FanListRow[]>`
       select f.id, f.email, f.name, f.city, f.country, f.score, f."firstSeenAt", f."lastSeenAt",
              count(a.id) filter (where a.type = 'ticket_order')::int as tickets,
-             count(a.id) filter (where a.type = 'check_in')::int as "checkIns",
+             -- shows attended: one per show, however many of their tickets were scanned
+             count(distinct coalesce(a."showId", a.id)) filter (where a.type = 'check_in')::int as "checkIns",
+             coalesce(max((a.meta->>'tickets')::int) filter (where a.type = 'ticket_order'), 0)::int as "biggestOrder",
              count(a.id) filter (where a.type = 'merch_order')::int as merch,
              count(a.id) filter (where a.type in ('registration', 'vote'))::int as signups
       from "Fan" f left join "FanActivity" a on a."fanId" = f.id

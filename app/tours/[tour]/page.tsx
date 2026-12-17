@@ -73,7 +73,7 @@ export default async function TourOverview({ params }: { params: Promise<{ tour:
       )}
 
       <Section title={finished ? "Tickets and on-sale ad spend per day" : "Tickets and on-sale ad spend per day (last 6 weeks)"}>
-        <DailyChart points={recent} spendLabel="On-sale ad spend" />
+        <DailyChart points={recent} spendLabel="On-sale ad spend" weekOneFrom={tour.onSaleStart} />
       </Section>
 
       <Section title="Shows">

@@ -117,7 +117,7 @@ export default function ShowsTable({
                         sub={finished ? undefined : `${s.daysToShow} days to go`}
                       />
                     </div>
-                    <DailyChart points={daily[s.id] ?? []} height={130} spendLabel="On-sale ad spend" />
+                    <DailyChart points={daily[s.id] ?? []} height={130} spendLabel="On-sale ad spend" weekOneFrom={onSaleStart} />
                     <div className="flex flex-wrap gap-4 text-xs">
                       <Link href={`/tours/${tourSlug}/shows/${s.slug}`} className="text-zinc-300 hover:text-white hover:underline">
                         Open full show page (ad sets, buyers, scans) →

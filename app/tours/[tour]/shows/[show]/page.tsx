@@ -59,7 +59,7 @@ export default async function ShowPage({ params }: { params: Promise<{ tour: str
       </section>
 
       <Section title="Tickets and on-sale ad spend per day">
-        <DailyChart points={daily} spendLabel="On-sale ad spend" />
+        <DailyChart points={daily} spendLabel="On-sale ad spend" weekOneFrom={tour.onSaleStart} />
       </Section>
 
       {extras.tiers.length > 0 && (

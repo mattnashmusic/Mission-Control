@@ -1,9 +1,9 @@
 import Link from "next/link";
 import DataFreshness from "@/components/DataFreshness";
 import FansTabs from "./FansTabs";
-import { Section, Stat, Table } from "@/components/mc/ui";
+import { Pill, Section, Stat, Table } from "@/components/mc/ui";
 import { getLastUpdated } from "@/lib/data-sync";
-import { fanFacets, listFans, readFilters, segmentCounts, SEGMENTS, type FanFilters } from "@/lib/fans";
+import { fanFacets, listFans, readFilters, RING_LEADER_MIN_TICKETS, segmentCounts, SEGMENTS, type FanFilters } from "@/lib/fans";
 import { dateTime, n } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -96,11 +96,14 @@ export default async function FansPage({ searchParams }: { searchParams: Promise
         </a>
       </form>
 
-      <Table head={["Fan", "Where", "Engagement", "Tickets", "Shows", "Merch", "Sign-ups", "Last seen"]} empty={rows.length ? undefined : "No fans match."}>
+      <Table head={["Fan", "Where", "Engagement", "Ticket orders", "Shows", "Merch", "Sign-ups", "Last seen"]} empty={rows.length ? undefined : "No fans match."}>
         {rows.map((f) => (
           <tr key={f.id} className="hover:bg-white/[0.02]">
             <td>
               <Link href={`/fans/${f.id}`} className="hover:underline">{f.name ?? f.email}</Link>
+              {f.biggestOrder >= RING_LEADER_MIN_TICKETS && (
+                <span className="ml-2 align-middle"><Pill tone="planned">Ring leader · {f.biggestOrder}</Pill></span>
+              )}
               {f.name && <div className="text-xs text-zinc-500">{f.email}</div>}
             </td>
             <td className="text-zinc-400">{[f.city, f.country].filter(Boolean).join(", ") || "—"}</td>
