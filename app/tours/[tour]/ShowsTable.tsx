@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Fragment, useState } from "react";
 import DailyChart from "@/components/mc/DailyChart";
-import { Bar, Dot, Table } from "@/components/mc/ui";
+import { Dot, Table } from "@/components/mc/ui";
 import { eur, eur2, n, pct, showDate } from "@/lib/format";
 import type { DailyPoint, ShowRow } from "@/lib/tours";
 
@@ -53,7 +53,7 @@ export default function ShowsTable({
         "Venue",
         "Tickets via",
         "Sold",
-        "",
+        "% sold",
         "Last 7 days",
         `Sold ${since}`,
         "On-sale spend",
@@ -82,7 +82,7 @@ export default function ShowsTable({
                 {n(s.sold)}
                 {s.capacity ? <span className="text-zinc-500"> / {n(s.capacity)}</span> : null}
               </td>
-              <td><Bar value={s.sold} max={s.capacity} /></td>
+              <td>{pct(s.capacity ? s.sold / s.capacity : null)}</td>
               <td>{finished ? "—" : n(s.last7)}</td>
               <td>{n(s.soldSinceOnSale)}</td>
               <td>{eur(s.onSaleSpend)}</td>
@@ -139,7 +139,7 @@ export default function ShowsTable({
           {n(total.sold)}
           {total.capacity ? <span className="font-normal text-zinc-500"> / {n(total.capacity)}</span> : null}
         </td>
-        <td><Bar value={total.sold} max={total.capacity} /></td>
+        <td>{pct(total.capacity ? total.sold / total.capacity : null)}</td>
         <td>{finished ? "—" : n(total.last7)}</td>
         <td>{n(total.sinceOnSale)}</td>
         <td>{eur(total.spend)}</td>

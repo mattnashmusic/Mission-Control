@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import DailyChart from "@/components/mc/DailyChart";
 import { Section, Stat } from "@/components/mc/ui";
-import { eur, eur2, n, showDate } from "@/lib/format";
+import { eur, eur2, n, pct, showDate } from "@/lib/format";
 import { getDaily, getDailyByShow, getTour, getTourAdSpend, getTourShows, totals } from "@/lib/tours";
 import ShowsTable from "./ShowsTable";
 
@@ -27,7 +27,7 @@ export default async function TourOverview({ params }: { params: Promise<{ tour:
 
   return (
     <div className="space-y-8">
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat
           label="Tickets sold"
           value={n(t.sold)}
@@ -36,6 +36,11 @@ export default async function TourOverview({ params }: { params: Promise<{ tour:
               ? `${n(checkedIn)} checked in at the door`
               : `${shows.length} shows${own ? `, ${own} on mattnash.com` : ""}`
           }
+        />
+        <Stat
+          label="% of tour sold"
+          value={pct(t.capacity ? t.sold / t.capacity : null)}
+          sub={`${n(t.sold)} of ${n(t.capacity)} capacity`}
         />
         <Stat label="Ticket revenue" value={eur(t.revenue)} sub="face value, no booking fees" />
         <Stat
